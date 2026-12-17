@@ -2,10 +2,10 @@
   <img src="src/assets/og-image/github-og-image-readme.png">
 </p>
 
-ElectronMail is an [Electron](https://electronjs.org)-based unofficial desktop client for [ProtonMail](https://protonmail.com/). The app aims to provide enhanced desktop user experience enabling features that are not supported by the official in-browser web clients.
+ElectronMail is an [Electron](https://electronjs.org)-based unofficial desktop client for [ProtonMail](https://protonmail.com/). The app aims to provide enhanced desktop user experience enabling features that are not supported by the official in-browser [web clients](https://github.com/ProtonMail/WebClients).
 It is written in [TypeScript](http://www.typescriptlang.org) and uses [Angular](https://angular.io).
 
-[![GitHub Actions CI](https://img.shields.io/github/workflow/status/vladimiry/ElectronMail/GitHub%20Actions%20CI?branch=master&logo=github&label=GitHub%20Actions%20CI)](https://github.com/vladimiry/ElectronMail/actions)
+[![GitHub Actions CI](https://img.shields.io/github/actions/workflow/status/vladimiry/ElectronMail/main.yml?branch=master&logo=github&label=GitHub%20Actions%20CI)](https://github.com/vladimiry/ElectronMail/actions)
 [![License](https://img.shields.io/github/license/vladimiry/ElectronMail.svg?label=License)](https://github.com/vladimiry/ElectronMail/blob/master/LICENSE)
 [![GitHub top language](https://img.shields.io/github/languages/top/vladimiry/ElectronMail.svg?label=TypeScript)](https://github.com/vladimiry/ElectronMail/search?l=typescript)
 
@@ -13,24 +13,26 @@ It is written in [TypeScript](http://www.typescriptlang.org) and uses [Angular](
 
 ## Download
 
-The download page with Linux/OSX/Windows installation packages is [here](https://github.com/vladimiry/ElectronMail/releases).
+The download page with Linux/macOS/Windows installation packages is [here](https://github.com/vladimiry/ElectronMail/releases).
 
 The way of verifying that the installation packages attached to the [releases](https://github.com/vladimiry/ElectronMail/releases) have been assembled from the source code [is being provided](https://github.com/vladimiry/ElectronMail/issues/183).
 
-Some package types are available for installing from the repositories (`AUR/Pacman` and `Snap` repositories are being maintained by [@joshirio](https://github.com/joshirio) and `MPR/Debian` repo by [@hiddeninthesand](https://github.com/hiddeninthesand)):
+Some package types are available for installing from the repositories:
 
-[![AUR version](https://img.shields.io/aur/version/electronmail-bin?label=AUR)](https://aur.archlinux.org/packages/electronmail-bin)
-[![Snapcraft version](https://badgen.net/snapcraft/v/electron-mail?label=Snap)](https://snapcraft.io/electron-mail)
-[![Flathub version](https://img.shields.io/flathub/v/com.github.vladimiry.ElectronMail?label=Flathub)](https://flathub.org/apps/details/com.github.vladimiry.ElectronMail)
-[![MPR version](https://repology.org/badge/latest-versions/electronmail.svg?header=MPR)](https://mpr.makedeb.org/packages/electronmail-bin)
-[![Chocolatey version](https://img.shields.io/chocolatey/v/electron-mail?label=Chocolatey)](https://community.chocolatey.org/packages/electron-mail)
-[![Winget version](https://img.shields.io/badge/dynamic/xml?label=Winget&prefix=v&query=%2F%2Ftr%5B%40id%3D%27winget%27%5D%2Ftd%5B3%5D%2Fspan%2Fa&url=https%3A%2F%2Frepology.org%2Fproject%2Felectronmail%2Fversions)](https://github.com/microsoft/winget-pkgs/tree/master/manifests/v/VladimirYakovlev/ElectronMail)
+|                                                                                                                                                                                                                                                                                                                        | Maintainer                                                                                                |
+|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|-----------------------------------------------------------------------------------------------------------|
+|                                                                                                                                                                                   [![AUR version](https://img.shields.io/aur/version/electronmail-bin?label=AUR)](https://aur.archlinux.org/packages/electronmail-bin) | [@vladimiry](https://github.com/vladimiry) since v5.1.8 ([@joshirio](https://github.com/joshirio) before) |
+|                                                                                                                                                                                                    [![Snapcraft version](https://badgen.net/snapcraft/v/electron-mail?label=Snap)](https://snapcraft.io/electron-mail) | [@vladimiry](https://github.com/vladimiry) since v5.1.8 ([@joshirio](https://github.com/joshirio) before) |
+|                                                                                                                                             [![Flathub version](https://img.shields.io/flathub/v/com.github.vladimiry.ElectronMail?label=Flathub)](https://flathub.org/apps/details/com.github.vladimiry.ElectronMail) | [@vladimiry](https://github.com/vladimiry)                                                                |
+|                                                                                                                                                                   [![Chocolatey version](https://img.shields.io/chocolatey/v/electron-mail?label=Chocolatey)](https://community.chocolatey.org/packages/electron-mail) | obsolete since mid 2026 (previously maintained by [@vladimiry](https://github.com/vladimiry))                          |
+|                                                                                                                                               [![Scoop version](https://img.shields.io/scoop/v/electronmail?label=Scoop&bucket=extras)](https://github.com/ScoopInstaller/Extras/blob/master/bucket/electronmail.json) | no specific maintainer (community)                                                                        |
+| [![Winget version](https://img.shields.io/badge/dynamic/xml?label=Winget&prefix=v&query=%2F%2Ftr%5B%40id%3D%27winget%27%5D%2Ftd%5B3%5D%2Fspan%2Fa&url=https%3A%2F%2Frepology.org%2Fproject%2Felectronmail%2Fversions)](https://github.com/microsoft/winget-pkgs/tree/master/manifests/v/VladimirYakovlev/ElectronMail) | no specific maintainer (community)                                                                        |
 
 ## Features
 
 - :octocat: **Open Source**.
 - :gear: **Reproducible builds**. See details in [#183](https://github.com/vladimiry/ElectronMail/issues/183).
-- :gear: **Cross platform**. The app works on Linux/OSX/Windows platforms. Binary installation packages located [here](https://github.com/vladimiry/ElectronMail/releases).
+- :gear: **Cross platform**. The app works on Linux/macOS/Windows platforms. Binary installation packages located [here](https://github.com/vladimiry/ElectronMail/releases).
 - :mag_right: **Full-text search**. Including email **body content** scanning capability. Enabled with [v2.2.0](https://github.com/vladimiry/ElectronMail/releases/tag/v2.2.0) release. See the respective [issue](https://github.com/vladimiry/ElectronMail/issues/92) for details.
 - :mag_right: **JavaScript-based/unlimited messages filtering**. Enabled since [v4.11.0](https://github.com/vladimiry/ElectronMail/releases/tag/v4.11.0) release. See the respective [#257](https://github.com/vladimiry/ElectronMail/issues/257) for details. Requires [local store](https://github.com/vladimiry/ElectronMail/wiki/FAQ) feature to be enabled.
 - :package: **Offline access to the email messages** (attachments content not stored locally, but emails body content). The [local store](https://github.com/vladimiry/ElectronMail/wiki/FAQ) feature enables storing your messages in the encrypted `database.bin` file (see [FAQ](https://github.com/vladimiry/ElectronMail/wiki/FAQ) for file purpose details). So the app allows you to view your messages offline, running full-text search against them, exporting them to EML/JSON files. etc. Enabled since [v2.0.0](https://github.com/vladimiry/ElectronMail/releases/tag/v2.0.0) release.
@@ -68,22 +70,18 @@ The [reproducible builds](https://en.wikipedia.org/wiki/Reproducible_builds) ide
 
 ### Building locally
 
-- Regardless of the platform you are working on, you will need to have Node.js v16/lts installed. You might want to use [Node Version Manager](https://github.com/creationix/nvm) to be able to switch between the Node.js versions:
-    - Install [NVM](https://github.com/creationix/nvm).
-    - Run `nvm install 16`.
-    - Run `nvm use 16`.
-- Make sure you are using `npm` v7+, not the v6 (run `npm -v` to see the version).
+- Regardless of the platform you are working on, you will need to have Node.js v24/LTS installed. You might want to use [Node Version Manager](https://github.com/creationix/nvm) to be able to switch between the Node.js versions.
 - Some native modules require compiling process to be involved and for that Python and C++ compiler need to be installed on the system:
     - On `Windows`: the simplest way to install all the needed stuff on Windows is to run `npm install --global --production windows-build-tools` CLI command.
     - On `Linux`: `python`, `make` and a C/C++ compiler toolchain, like `GCC` are most likely already installed. Besides [keytar](https://github.com/atom/node-keytar) needs `libsecret` library to be installed.
     - On `macOS`: `python` and [Xcode](https://developer.apple.com/xcode/download/) need to be installed. You also need to install the `Command Line Tools` via Xcode, can be found under the `Xcode -> Preferences -> Downloads` menu.
 - ProtonMail's [WebClient](https://github.com/ProtonMail/WebClient) requires `yarn` to be available on your system. Additional setup is required if you run Windows, [see](https://github.com/ProtonMail/proton-shared/wiki/setup-windows).
-- Make sure you have [Rust](https://www.rust-lang.org/) installed on the system.
 - [Clone](https://help.github.com/articles/cloning-a-repository/) this project to your local device. If you are going to contribute, consider cloning the [forked](https://help.github.com/articles/fork-a-repo/) into your own GitHub account project.
+- The `Snap` package assembly requires the `Snap` and `LXD` services to be installed and activated on the system. Additionally, the `snapcraft` Snap package needs to be installed via `sudo snap install snapcraft --classic`.
 - Install [pnpm](https://pnpm.io/installation).
 - Install dependencies running `pnpm install --frozen-lockfile` (setting `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` environment variable might speed up the process).
 - Build app running `pnpm run app:dist`.
-- Build a package to install running `pnpm run electron-builder:dist` command to build Windows/Mac OS X package and one of the following commands to build Linux package:
+- Build a package to install running `pnpm run electron-builder:dist` command to build Windows/macOS package and one of the following commands to build Linux package:
     - `pnpm run electron-builder:dist:linux:appimage`
     - `pnpm run electron-builder:dist:linux:deb`
     - `pnpm run electron-builder:dist:linux:freebsd`

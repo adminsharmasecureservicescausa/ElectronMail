@@ -12,14 +12,14 @@ import {test} from "./lib/test";
 
 const {expect} = playwrightTest;
 
-for (const {login, password, twoFactorCode, unread} of ([
-    {
+for (
+    const {login, password, twoFactorCode, unread} of ([{
         login: process.env[RUNTIME_ENV_E2E_PROTONMAIL_LOGIN],
         password: process.env[RUNTIME_ENV_E2E_PROTONMAIL_PASSWORD],
         twoFactorCode: process.env[RUNTIME_ENV_E2E_PROTONMAIL_2FA_CODE],
         unread: Number(process.env[RUNTIME_ENV_E2E_PROTONMAIL_UNREAD_MIN]),
-    },
-] as Array<LoginFieldContainer & { password: string; twoFactorCode: string; unread: number }>)) {
+    }] as Array<LoginFieldContainer & {password: string; twoFactorCode: string; unread: number}>)
+) {
     if (!login || !password || !unread || isNaN(unread)) {
         continue;
     }

@@ -1,7 +1,7 @@
 import electronLog from "electron-log";
 import {first} from "rxjs/operators";
 import {lastValueFrom} from "rxjs";
-import {omit} from "remeda";
+import {omit, pick} from "remeda";
 import sanitizeHtml from "sanitize-html";
 import UUID from "pure-uuid";
 
@@ -10,7 +10,6 @@ import {buildDbIndexingEndpoints} from "./indexing/api";
 import {buildDbSearchEndpoints} from "./search/api";
 import {Context} from "src/electron-main/model";
 import {curryFunctionMembers, isEntityUpdatesPatchNotEmpty} from "src/shared/util";
-import {Database} from "src/electron-main/database";
 import {DB_DATA_CONTAINER_FIELDS, IndexableMail} from "src/shared/model/database";
 import * as DbModel from "src/shared/model/database";
 import {IPC_MAIN_API_DB_INDEXER_REQUEST$, IPC_MAIN_API_NOTIFICATION$} from "src/electron-main/api/const";
@@ -24,8 +23,11 @@ import {validateEntity} from "src/electron-main/database/validation";
 
 const _logger = curryFunctionMembers(electronLog, __filename);
 
-type Methods = keyof Pick<IpcMainApiEndpoints,
+type Methods = keyof Pick<
+    IpcMainApiEndpoints,
     | "dbPatch"
+    | "dbGetAccountBootstrapOldestRawMailMetadata"
+    | "dbGetAccountBootstrapRawMailIds"
     | "dbResetDbMetadata"
     | "dbGetAccountMetadata"
     | "dbGetAccountDataView"
@@ -36,7 +38,8 @@ type Methods = keyof Pick<IpcMainApiEndpoints,
     | "dbSearchRootConversationNodes"
     | "dbFullTextSearch"
     | "dbIndexerOn"
-    | "dbIndexerNotification">;
+    | "dbIndexerNotification"
+>;
 
 export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpoints, Methods>> {
     const endpoints: Unpacked<ReturnType<typeof buildEndpoints>> = {
@@ -44,24 +47,45 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
         ...await buildDbIndexingEndpoints(ctx),
         ...await buildDbSearchEndpoints(ctx),
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
-        async dbPatch({bootstrapPhase, login, metadata: metadataPatch, patch: entityUpdatesPatch}) {
+        async dbPatch({login, metadata: metadataPatch, patch: entityUpdatesPatch}) {
             const logger = curryFunctionMembers(_logger, nameof(endpoints.dbPatch));
 
             logger.info();
 
-            const {db, sessionDb} = ctx;
             const accountKey = {login} as const;
+            const fetchStage = typeof metadataPatch === "object"
+                ? metadataPatch.fetchStage
+                : undefined;
 
-            logger.verbose(JSON.stringify({bootstrapPhase}));
+            logger.verbose(JSON.stringify({fetchStage}));
 
-            if (bootstrapPhase === "initial") {
-                // reset session db account so the bootstrap fetch outcome gets saved into the clear/empty session database
-                sessionDb.initEmptyAccount(accountKey);
+            if (fetchStage === "bootstrap_init") {
+                for (const db of [ctx.sessionDb, ctx.db]) {
+                    // collected now since the account gets emptied below, before the timer callback runs
+                    const remove = Array.from(new Set(Object.keys(db.getAccount(accountKey)?.mails ?? {}))).map((pk) => ({pk}));
+                    setTimeout(() => {
+                        if (!IPC_MAIN_API_DB_INDEXER_REQUEST$.observed) {
+                            return; // full text search is disabled, there is no indexer to send it to
+                        }
+                        // removing stale mails form the full text search index
+                        IPC_MAIN_API_DB_INDEXER_REQUEST$.next(
+                            IPC_MAIN_API_DB_INDEXER_REQUEST_ACTIONS.Index({
+                                uid: new UUID(4).format(),
+                                ...narrowIndexActionPayload({
+                                    key: accountKey,
+                                    add: [],
+                                    remove,
+                                }),
+                            }),
+                        );
+                    });
+                    db.initEmptyAccount(accountKey);
+                    await db.saveToFile();
+                }
             }
 
-            const account = db.getMutableAccount(accountKey) || db.initEmptyAccount(accountKey);
-            const sessionAccount = sessionDb.getMutableAccount(accountKey) || sessionDb.initEmptyAccount(accountKey);
+            const account = ctx.db.getMutableAccount(accountKey) || ctx.db.initEmptyAccount(accountKey);
+            const sessionAccount = ctx.sessionDb.getMutableAccount(accountKey) || ctx.sessionDb.initEmptyAccount(accountKey);
 
             for (const entityType of DB_DATA_CONTAINER_FIELDS) {
                 const {remove, upsert} = entityUpdatesPatch[entityType];
@@ -83,19 +107,19 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
 
                 if (entityType === "mails") {
                     setTimeout(() => {
+                        if (!IPC_MAIN_API_DB_INDEXER_REQUEST$.observed) {
+                            return; // full text search is disabled, so no point in preparing the payload
+                        }
                         // send mails to indexing process
-                        // TODO performance optimization: send mails to indexing process if indexing feature activated
                         IPC_MAIN_API_DB_INDEXER_REQUEST$.next(
-                            IPC_MAIN_API_DB_INDEXER_REQUEST_ACTIONS.Index(
-                                {
-                                    uid: new UUID(4).format(),
-                                    ...narrowIndexActionPayload({
-                                        key: accountKey,
-                                        add: upsert as IndexableMail[], // TODO send data as chunks
-                                        remove,
-                                    }),
-                                },
-                            ),
+                            IPC_MAIN_API_DB_INDEXER_REQUEST_ACTIONS.Index({
+                                uid: new UUID(4).format(),
+                                ...narrowIndexActionPayload({
+                                    key: accountKey,
+                                    add: upsert as IndexableMail[], // TODO send data as chunks
+                                    remove,
+                                }),
+                            }),
                         );
                     });
                 }
@@ -107,57 +131,6 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
 
             logger.verbose(JSON.stringify({entitiesModified, metadataModified, sessionMetadataModified}));
 
-            if (bootstrapPhase === "final") {
-                // reset db account before mering session db account into it
-                db.initEmptyAccount(accountKey);
-
-                // calculate stale ids, ie those that get removed after the session db account merge
-                const staleMailPks = (() => {
-                    {
-                        const sessionAccount = sessionDb.getAccount(accountKey);
-                        const account = db.getAccount(accountKey);
-                        if (!sessionAccount || !account) {
-                            return [];
-                        }
-                        const sessionMails = sessionAccount["mails"];
-                        const allMailsPks = Object.keys(account["mails"]);
-                        const staleMailsPks = allMailsPks.filter((mailPk) => !(mailPk in sessionMails));
-                        return staleMailsPks.map((pk) => ({pk}));
-                    }
-                })();
-
-                setTimeout(() => {
-                    // removing stale mails form the full text search index
-                    // TODO performance optimization: send mails to indexing process if indexing feature activated
-                    IPC_MAIN_API_DB_INDEXER_REQUEST$.next(
-                        IPC_MAIN_API_DB_INDEXER_REQUEST_ACTIONS.Index(
-                            {
-                                uid: new UUID(4).format(),
-                                ...narrowIndexActionPayload({
-                                    key: accountKey,
-                                    add: [],
-                                    remove: staleMailPks,
-                                }),
-                            },
-                        ),
-                    );
-                });
-
-                if (
-                    Database.mergeAccount(
-                        sessionDb,
-                        db,
-                        accountKey,
-                    )
-                ) {
-                    await db.saveToFile();
-                }
-
-                // reset session db account after it got merged into the primary db
-                sessionDb.initEmptyAccount(accountKey);
-                await sessionDb.saveToFile();
-            }
-
             setTimeout(async () => {
                 const config = await lastValueFrom(ctx.config$.pipe(first()));
                 const {disableSpamNotifications} = config;
@@ -166,23 +139,38 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
                     IPC_MAIN_API_NOTIFICATION_ACTIONS.DbPatchAccount({
                         key: accountKey,
                         entitiesModified,
-                        stat: db.accountStat(account, !disableSpamNotifications),
+                        stat: ctx.db.accountStat(account, !disableSpamNotifications),
                     }),
                 );
             });
 
             if (
                 entitiesModified
-                ||
-                sessionMetadataModified
+                || sessionMetadataModified
             ) {
-                await sessionDb.saveToFile();
+                await ctx.sessionDb.saveToFile();
             }
 
             return account.metadata;
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
+        async dbGetAccountBootstrapOldestRawMailMetadata({login}) {
+            const oldestBootstrappedMail = Object.values(ctx.db.getAccount({login})?.mails || {}).filter(({failedDownload}) =>
+                failedDownload?.type === "bootstrap-fetch"
+            ).sort(({sentDate: a}, {sentDate: b}) => b - a) // descending order (oldest last)
+                .pop();
+            return oldestBootstrappedMail
+                ? pick(parseProtonRestModel(oldestBootstrappedMail), ["ID", "Time"])
+                : null;
+        },
+
+        async dbGetAccountBootstrapRawMailIds({login}) {
+            return Object.values(ctx.db.getAccount({login})?.mails || {}).filter(({failedDownload}) =>
+                failedDownload?.type === "bootstrap-fetch"
+            ).sort(({sentDate: a}, {sentDate: b}) => b - a) // descending order (oldest last)
+                .map(parseProtonRestModel).map(({ID}) => ({ID}));
+        },
+
         async dbResetDbMetadata({reset}) {
             if (reset) {
                 for (const {account: {metadata}} of ctx.db) {
@@ -191,14 +179,10 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
                 await ctx.db.saveToFile();
             }
             await ctx.configStoreQueue.q(async () => {
-                await ctx.configStore.write({
-                    ...await ctx.configStore.readExisting(),
-                    shouldRequestDbMetadataReset: "done",
-                });
+                await ctx.configStore.write({...await ctx.configStore.readExisting(), shouldRequestDbMetadataReset: "done"});
             });
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async dbGetAccountMetadata({login}) {
             _logger.info(nameof(endpoints.dbGetAccountMetadata));
 
@@ -207,7 +191,6 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
             return account ? account.metadata : null;
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async dbGetAccountDataView({login}) {
             _logger.info(nameof(endpoints.dbGetAccountDataView));
 
@@ -220,12 +203,9 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
             const config = await lastValueFrom(ctx.config$.pipe(first()));
             const {disableSpamNotifications} = config;
 
-            return {
-                folders: prepareFoldersView(account, !disableSpamNotifications),
-            };
+            return {folders: prepareFoldersView(account, !disableSpamNotifications)};
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async dbGetAccountFoldersView({login}) {
             _logger.info(nameof(endpoints.dbGetAccountFoldersView));
 
@@ -236,18 +216,13 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
             }
 
             const {system, custom} = prepareFoldersView(account, true);
-            const folderMapper = ({id, unread, name, type}: DbModel.View.Folder):
-                Pick<DbModel.View.Folder, "id" | "unread" | "name" | "type"> => ({id, unread, name, type});
+            const folderMapper = (
+                {id, unread, name, type}: DbModel.View.Folder,
+            ): Pick<DbModel.View.Folder, "id" | "unread" | "name" | "type"> => ({id, unread, name, type});
 
-            return {
-                folders: {
-                    system: system.map(folderMapper),
-                    custom: custom.map(folderMapper),
-                },
-            };
+            return {folders: {system: system.map(folderMapper), custom: custom.map(folderMapper)}};
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async dbGetAccountMail({login, pk}) {
             _logger.info(nameof(endpoints.dbGetAccountMail));
 
@@ -266,13 +241,15 @@ export async function buildEndpoints(ctx: Context): Promise<Pick<IpcMainApiEndpo
             return {
                 ...omit(mail, ["body"]),
                 // TODO test "dbGetAccountMail" setting "mail.body" through the "sanitizeHtml" call
-                body: sanitizeHtml(
-                    Object
-                        .entries(parseProtonRestModel(mail).ParsedHeaders)
-                        .some(([name, value]) => name.toLowerCase() === "content-type" && value === "text/plain")
-                    ? readMailBody(mail).replace(/[\n\r]/g, "<br>")
-                    : readMailBody(mail)
-                ),
+                body: !mail.failedDownload
+                    ? sanitizeHtml(
+                        Object.entries(parseProtonRestModel(mail).ParsedHeaders).some(([name, value]) =>
+                                name.toLowerCase() === "content-type" && value === "text/plain"
+                            )
+                            ? readMailBody(mail).replace(/[\n\r]/g, "<br>")
+                            : readMailBody(mail),
+                    )
+                    : "",
             };
         },
     };

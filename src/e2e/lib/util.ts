@@ -1,23 +1,24 @@
-
 // WARN use only function arguments
 //      using any external variables/libraries might break things since serialization takes place (function executed on the "main" process)
 export const mainProcessEvaluationFunctions = {
     resolveBrowserWindow: (
         {BrowserWindow}: typeof import("electron"),
-        options: { resolveFocusedWindow?: boolean },
+        options: {resolveFocusedWindow?: boolean},
     ): import("electron").BrowserWindow => {
         {
             const actual = typeof options.resolveFocusedWindow;
             const expected = "boolean";
             if (actual !== expected) {
-                throw new Error(
-                    `Invalid "${String(options.resolveFocusedWindow)}" property type: ${JSON.stringify({actual, expected})}`,
-                );
+                throw new Error(`Invalid "${String(options.resolveFocusedWindow)}" property type: ${JSON.stringify({actual, expected})}`);
             }
         }
-        const window = options.resolveFocusedWindow
-            ? BrowserWindow.getFocusedWindow()
-            : BrowserWindow.getAllWindows().pop();
+        // TODO get rid of e2e workaround: stopped resolving focused window in macOS/ARM system ("macos-latest" GH Actions runner)
+        const isMacArm = process.platform === "darwin" && process.arch === "arm64";
+        const window = isMacArm
+            ? BrowserWindow.getAllWindows().shift()
+            : (options.resolveFocusedWindow
+                ? BrowserWindow.getFocusedWindow()
+                : BrowserWindow.getAllWindows().shift());
         if (!window) {
             throw new Error(`Failed to resolve focused window`);
         }
@@ -25,11 +26,13 @@ export const mainProcessEvaluationFunctions = {
     },
     async testMainProcessSpecificStuff(
         electron: typeof import("electron"),
-        options: NoExtraProps<{ initial: boolean, resolveBrowserWindowStringified: string }>,
+        options: NoExtraProps<{initial: boolean; resolveBrowserWindowStringified: string}>,
     ): Promise<typeof options> {
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        const resolveBrowserWindow: typeof mainProcessEvaluationFunctions.resolveBrowserWindow
-            = eval(options.resolveBrowserWindowStringified.toString());
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, sonarjs/code-eval
+        const resolveBrowserWindow: typeof mainProcessEvaluationFunctions.resolveBrowserWindow = eval(
+            options.resolveBrowserWindowStringified.toString(),
+        );
+        // eslint-disable-next-line sonarjs/code-eval
         const firstWindow = resolveBrowserWindow(electron, {resolveFocusedWindow: false});
         if (firstWindow.webContents.isDevToolsOpened()) {
             throw new Error("dev tools should be closed");
@@ -53,7 +56,7 @@ export const mainProcessEvaluationFunctions = {
             }
         }
         return options;
-    }
+    },
 } as const;
 
 export const accountCssSelector = (zeroStartedAccountIndex = 0): string => {

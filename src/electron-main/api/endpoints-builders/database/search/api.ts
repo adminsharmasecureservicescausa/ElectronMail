@@ -18,7 +18,6 @@ export async function buildDbSearchEndpoints(
     ctx: DeepReadonly<Context>,
 ): Promise<Pick<IpcMainApiEndpoints, "dbSearchRootConversationNodes" | "dbFullTextSearch">> {
     const endpoints: Unpacked<ReturnType<typeof buildDbSearchEndpoints>> = {
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async dbSearchRootConversationNodes({login, folderIds, ...restOptions}) {
             logger.info(nameof(endpoints.dbSearchRootConversationNodes));
 
@@ -27,7 +26,6 @@ export async function buildDbSearchEndpoints(
             if (!account) {
                 throw new Error(`Failed to resolve account by the provided "login"`);
             }
-
 
             const mailPks = "query" in restOptions
                 ? [] // TODO execute the actual search and pick "mailPks" from the search result
@@ -38,7 +36,6 @@ export async function buildDbSearchEndpoints(
             return service.searchRootConversationNodes(account, {folderIds, mailPks}, !disableSpamNotifications);
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async dbFullTextSearch({query, ...searchCriteria}) {
             logger.info(nameof(endpoints.dbFullTextSearch));
 
@@ -51,9 +48,9 @@ export async function buildDbSearchEndpoints(
                         ofType(IPC_MAIN_API_DB_INDEXER_RESPONSE_ACTIONS.SearchResult),
                         filter(({payload}) => payload.uid === fullTextSearchUid),
                         first(),
-                        mergeMap(({payload: {data: {items}}}) => [new Map<IndexableMailId, number>(
-                            items.map(({key, score}) => [key, score] as [IndexableMailId, number]),
-                        )]),
+                        mergeMap((
+                            {payload: {data: {items}}},
+                        ) => [new Map<IndexableMailId, number>(items.map(({key, score}) => [key, score] as [IndexableMailId, number]))]),
                     ),
                     await (async () => {
                         const config = await lastValueFrom(ctx.config$.pipe(first()));
@@ -64,23 +61,17 @@ export async function buildDbSearchEndpoints(
                     })(),
                 )
                 : of(null);
-            const result$ = fullTextSearch$.pipe(
-                switchMap((mailScoresByPk) => {
-                    return from(
-                        (async () => {
-                            return {
-                                mailsBundleItems: await service.secondSearchStep(ctx, searchCriteria, mailScoresByPk),
-                                searched: Boolean(fullTextSearchUid),
-                            };
-                        })(),
-                    );
-                }),
-            );
+            const result$ = fullTextSearch$.pipe(switchMap((mailScoresByPk) => {
+                return from((async () => {
+                    return {
+                        mailsBundleItems: await service.secondSearchStep(ctx, searchCriteria, mailScoresByPk),
+                        searched: Boolean(fullTextSearchUid),
+                    };
+                })());
+            }));
 
             if (fullTextSearchUid) {
-                IPC_MAIN_API_DB_INDEXER_REQUEST$.next(
-                    IPC_MAIN_API_DB_INDEXER_REQUEST_ACTIONS.Search({query, uid: fullTextSearchUid}),
-                );
+                IPC_MAIN_API_DB_INDEXER_REQUEST$.next(IPC_MAIN_API_DB_INDEXER_REQUEST_ACTIONS.Search({query, uid: fullTextSearchUid}));
             }
 
             return lastValueFrom(result$);

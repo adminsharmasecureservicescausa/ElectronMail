@@ -1,4 +1,4 @@
-import {Component, HostListener} from "@angular/core";
+import {Component, HostListener, inject} from "@angular/core";
 import {Location} from "@angular/common";
 import {setTheme} from "ngx-bootstrap/utils";
 import {Store} from "@ngrx/store";
@@ -12,6 +12,7 @@ export type CloseableOutletsType =
     | typeof SETTINGS_OUTLET;
 
 @Component({
+    standalone: false,
     selector: "electron-mail-app",
     styleUrls: ["./app.component.scss"],
     template: `
@@ -22,17 +23,17 @@ export type CloseableOutletsType =
     `,
 })
 export class AppComponent {
+    private location = inject(Location);
+    private store = inject<Store<State>>(Store);
+
     private closeableOutlets: CloseableOutletsType[] = [
         NOTIFICATIONS_OUTLET,
         SETTINGS_OUTLET,
     ];
 
-    constructor(
-        private location: Location,
-        private store: Store<State>,
-    ) {
-		setTheme("bs4");
-	}
+    constructor() {
+        setTheme("bs4");
+    }
 
     @HostListener("document:keyup", ["$event"])
     onKeyUp({key}: KeyboardEvent): void {

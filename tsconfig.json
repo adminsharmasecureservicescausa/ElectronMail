@@ -1,16 +1,12 @@
 {
   "extends": "./tsconfig.checks.json",
   "compilerOptions": {
-    /*
-    resolving & capabilities
-    */
-    "moduleResolution": "node",
+    // resolving & capabilities
+    "moduleResolution": "Bundler",
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "experimentalDecorators": true,
-    /*
-    emitting
-    */
+    // emitting
     "target": "ESNext",
     "module": "ESNext",
     "declaration": false,
@@ -18,49 +14,34 @@
     "importHelpers": true,
     "noEmitOnError": true,
     "sourceMap": true,
-    /*
-    paths
-    */
-    "lib": [
-      "es2015",
-      "es2017.object",
-      "es2021.string",
-      "es2016.array.include",
-      "dom"
-    ],
+    // paths
+    "rootDir": ".",
     "outDir": "./app",
-    "baseUrl": ".",
     "paths": {
-      "remeda/*": [
-        "./node_modules/remeda/dist/es/*"
-      ],
-      "patches/*": [
-        "./patches/*"
-      ],
-      "scripts/*": [
-        "./scripts/*"
-      ],
-      "src/*": [
-        "./src/*"
-      ],
-      "webpack-configs/*": [
-        "./webpack-configs/*"
-      ],
-      "package.json": [
-        "package.json"
-      ]
+      "patches/*": ["./patches/*"],
+      "scripts/*": ["./scripts/*"],
+      "src/*": ["./src/*"],
+      "webpack-configs/*": ["./webpack-configs/*"],
+      "package.json": ["./package.json"]
     },
+    // types & libs
+    "types": [
+      "*" // TODO TS=>6/7: explicilty list "compilerOptions.types" items
+    ],
     "typeRoots": [
       "./node_modules/@types",
       "./src/@types"
     ],
+    "lib": ["ESNext", "DOM"],
     "plugins": [
       {
         "transform": "typescript-transform-paths"
       },
       {
-        "transform": "ts-nameof",
-        "type": "raw"
+        "name": "@typescript-nameof/nameof"
+      },
+      {
+        "transform": "@typescript-nameof/nameof"
       },
       {
         "transform": "ts-transformer-keys/transformer"

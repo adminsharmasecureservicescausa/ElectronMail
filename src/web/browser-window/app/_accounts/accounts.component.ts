@@ -1,7 +1,7 @@
-import {ChangeDetectionStrategy, Component} from "@angular/core";
+import {ChangeDetectionStrategy, Component, inject} from "@angular/core";
 import {combineLatest, Observable, Subscription} from "rxjs";
 import {distinctUntilChanged, map} from "rxjs/operators";
-import {equals} from "remeda";
+import {isDeepEqual} from "remeda";
 import type {OnDestroy, OnInit} from "@angular/core";
 import {select, Store} from "@ngrx/store";
 
@@ -15,6 +15,7 @@ import {State} from "src/web/browser-window/app/store/reducers/accounts";
 import {WebAccount} from "src/web/browser-window/app/model";
 
 @Component({
+    standalone: false,
     selector: "electron-mail-accounts",
     templateUrl: "./accounts.component.html",
     styleUrls: ["./accounts.component.scss"],
@@ -22,6 +23,10 @@ import {WebAccount} from "src/web/browser-window/app/model";
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AccountsComponent implements OnInit, OnDestroy {
+    private readonly coreService = inject(CoreService);
+    private readonly api = inject(ElectronService);
+    private readonly store = inject<Store<State>>(Store);
+
     unreadSummary?: number;
     readonly userDataDir = __METADATA__.electronLocations.userDataDir;
     readonly initialized$: Observable<boolean | undefined>;
@@ -35,11 +40,7 @@ export class AccountsComponent implements OnInit, OnDestroy {
     );
     private readonly subscription = new Subscription();
 
-    constructor(
-        private readonly coreService: CoreService,
-        private readonly api: ElectronService,
-        private readonly store: Store<State>,
-    ) {
+    constructor() {
         this.initialized$ = this.store.pipe(select(AccountsSelectors.FEATURED.initialized));
         this.layoutMode$ = this.store.pipe(select(OptionsSelectors.CONFIG.layoutMode));
         this.hideControls$ = this.store.pipe(select(OptionsSelectors.CONFIG.hideControls));
@@ -54,7 +55,7 @@ export class AccountsComponent implements OnInit, OnDestroy {
         this.subscription.add(
             combineLatest([
                 this.store.select(AccountsSelectors.ACCOUNTS.loggedInAndUnreadSummary).pipe(
-                    distinctUntilChanged((prev, curr) => equals(prev, curr)), // TODO => "distinctUntilChanged(equals)",
+                    distinctUntilChanged((prev, curr) => isDeepEqual(prev, curr)), // TODO => "distinctUntilChanged(isDeepEqual)",
                 ),
                 this.store.pipe(select(OptionsSelectors.CONFIG.trayIconColor)),
                 this.store.pipe(select(OptionsSelectors.CONFIG.unreadBgColor)),
@@ -113,6 +114,19 @@ export class AccountsComponent implements OnInit, OnDestroy {
     cancelEvent(event: Event): void {
         event.preventDefault();
         event.stopPropagation();
+    }
+
+    // TODO remove hack: forcing dropdown menu position recalculation
+    onDropdownShown(): void {
+        setTimeout(
+            () => {
+                // force the dropdown/PositioningService to recalc position
+                // eslint-disable-next-line max-len
+                // see https://github.com/valor-software/ngx-bootstrap/blob/0357a3a7231945a53593d8c795669df460073c99/src/positioning/positioning.service.ts#L60-L65
+                window.dispatchEvent(new Event("scroll")); // or "resize"
+            },
+            0,
+        );
     }
 
     ngOnDestroy(): void {

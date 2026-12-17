@@ -1,5 +1,5 @@
 import electronLog from "electron-log";
-import {equals} from "remeda";
+import {isDeepEqual} from "remeda";
 
 import {AccountConfig} from "src/shared/model/account";
 import {assertEntryUrl} from "src/electron-main/util";
@@ -21,15 +21,18 @@ const assertExternalContentProxyUrlPattern = (
 
 export async function buildEndpoints(
     ctx: Context,
-): Promise<Pick<IpcMainApiEndpoints,
-    | "addAccount"
-    | "updateAccount"
-    | "enableNetworkEmulationForAccountSessions"
-    | "changeAccountOrder"
-    | "toggleAccountDisabling"
-    | "removeAccount">> {
+): Promise<
+    Pick<
+        IpcMainApiEndpoints,
+        | "addAccount"
+        | "updateAccount"
+        | "enableNetworkEmulationForAccountSessions"
+        | "changeAccountOrder"
+        | "toggleAccountDisabling"
+        | "removeAccount"
+    >
+> {
     const endpoints: Unpacked<ReturnType<typeof buildEndpoints>> = {
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async addAccount(
             {
                 login,
@@ -40,7 +43,7 @@ export async function buildEndpoints(
                 customCSS,
                 title,
                 entryUrl,
-                blockNonEntryUrlBasedRequests,
+                blockNonEntryUrlBasedRequests2,
                 externalContentProxyUrlPattern,
                 enableExternalContentProxy,
                 database,
@@ -51,6 +54,7 @@ export async function buildEndpoints(
                 proxy,
                 loginDelayUntilSelected,
                 loginDelaySecondsRange,
+                entryProtonApp,
             },
         ) {
             assertEntryUrl(entryUrl);
@@ -65,7 +69,7 @@ export async function buildEndpoints(
                 customCSS,
                 title,
                 entryUrl,
-                blockNonEntryUrlBasedRequests,
+                blockNonEntryUrlBasedRequests2,
                 externalContentProxyUrlPattern,
                 enableExternalContentProxy,
                 database,
@@ -76,6 +80,7 @@ export async function buildEndpoints(
                 proxy,
                 loginDelayUntilSelected,
                 loginDelaySecondsRange,
+                entryProtonApp,
             };
             const result = await ctx.settingsStoreQueue.q(async () => {
                 const settings = await ctx.settingsStore.readExisting();
@@ -88,8 +93,6 @@ export async function buildEndpoints(
             return result;
         },
 
-
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async updateAccount(
             {
                 login,
@@ -100,7 +103,7 @@ export async function buildEndpoints(
                 customCSS,
                 title,
                 entryUrl,
-                blockNonEntryUrlBasedRequests,
+                blockNonEntryUrlBasedRequests2,
                 externalContentProxyUrlPattern,
                 enableExternalContentProxy,
                 database,
@@ -111,6 +114,7 @@ export async function buildEndpoints(
                 proxy,
                 loginDelayUntilSelected,
                 loginDelaySecondsRange,
+                entryProtonApp,
             },
         ) {
             assertEntryUrl(entryUrl);
@@ -123,19 +127,12 @@ export async function buildEndpoints(
 
                 const settings = await ctx.settingsStore.readExisting();
                 const account = pickAccountStrict(settings.accounts, {login});
-                const shouldConfigureSession = (
-                    account.entryUrl !== entryUrl
-                    ||
-                    !equals(account.proxy, proxy)
-                    ||
-                    account.blockNonEntryUrlBasedRequests !== blockNonEntryUrlBasedRequests
-                    ||
-                    account.externalContentProxyUrlPattern !== externalContentProxyUrlPattern
-                    ||
-                    account.enableExternalContentProxy !== enableExternalContentProxy
-                    ||
-                    account.customUserAgent !== customUserAgent
-                );
+                const shouldConfigureSession = account.entryUrl !== entryUrl
+                    || !isDeepEqual(account.proxy, proxy)
+                    || account.blockNonEntryUrlBasedRequests2 !== blockNonEntryUrlBasedRequests2
+                    || account.externalContentProxyUrlPattern !== externalContentProxyUrlPattern
+                    || account.enableExternalContentProxy !== enableExternalContentProxy
+                    || account.customUserAgent !== customUserAgent;
                 logger.verbose(JSON.stringify({shouldConfigureSession}));
 
                 account.customNotification = customNotification;
@@ -149,12 +146,13 @@ export async function buildEndpoints(
                 account.persistentSession = persistentSession;
                 account.customUserAgent = customUserAgent;
                 account.entryUrl = entryUrl;
-                account.blockNonEntryUrlBasedRequests = blockNonEntryUrlBasedRequests;
+                account.blockNonEntryUrlBasedRequests2 = blockNonEntryUrlBasedRequests2;
                 account.externalContentProxyUrlPattern = externalContentProxyUrlPattern;
                 account.enableExternalContentProxy = enableExternalContentProxy;
                 account.proxy = proxy;
                 account.loginDelayUntilSelected = loginDelayUntilSelected;
                 account.loginDelaySecondsRange = loginDelaySecondsRange;
+                account.entryProtonApp = entryProtonApp;
 
                 if (credentials) {
                     const {credentials: existingCredentials} = account;
@@ -173,8 +171,10 @@ export async function buildEndpoints(
                 const updatedSettings = ctx.settingsStore.write(settings);
 
                 if (shouldConfigureSession) {
-                    await (await ctx.deferredEndpoints.promise)
-                        .enableNetworkEmulationForAccountSessions({login: account.login, value: "offline"});
+                    await (await ctx.deferredEndpoints.promise).enableNetworkEmulationForAccountSessions({
+                        login: account.login,
+                        value: "offline",
+                    });
                     await configureSessionByAccount(account, {entryUrl: account.entryUrl});
                 }
 
@@ -182,12 +182,10 @@ export async function buildEndpoints(
             });
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async enableNetworkEmulationForAccountSessions({login, value}) {
             enableNetworkEmulationToAllAccountSessions({login}, value);
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async changeAccountOrder({login, index: moveToIndex}) {
             return ctx.settingsStoreQueue.q(async () => {
                 const settings = await ctx.settingsStore.readExisting();
@@ -210,7 +208,6 @@ export async function buildEndpoints(
             });
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async toggleAccountDisabling({login}) {
             return ctx.settingsStoreQueue.q(async () => {
                 const settings = await ctx.settingsStore.readExisting();
@@ -222,7 +219,6 @@ export async function buildEndpoints(
             });
         },
 
-        // eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types
         async removeAccount({login}) {
             return ctx.settingsStoreQueue.q(async () => {
                 const settings = await ctx.settingsStore.readExisting();

@@ -1,9 +1,10 @@
 import {createFeatureSelector, createSelector} from "@ngrx/store";
 
-import {accountPickingPredicate, pickBaseConfigProperties} from "src/shared/util";
+import {accountPickingPredicate} from "src/shared/util";
 import {DEFAULT_TRAY_ICON_COLOR, DEFAULT_UNREAD_BADGE_BG_COLOR, DEFAULT_UNREAD_BADGE_BG_TEXT} from "src/shared/const";
 import {featureName, State} from "src/web/browser-window/app/store/reducers/options";
 import {LoginFieldContainer} from "src/shared/model/container";
+import {pickBaseConfigProperties} from "src/shared/util/config";
 
 export const STATE = createFeatureSelector<State>(featureName);
 
@@ -26,7 +27,6 @@ export const CONFIG = {
     unreadBgColor: createSelector(FEATURED.config, (config) => config.customUnreadBgColor || DEFAULT_UNREAD_BADGE_BG_COLOR),
     unreadTextColor: createSelector(FEATURED.config, (config) => config.customUnreadTextColor || DEFAULT_UNREAD_BADGE_BG_TEXT),
     hideControls: createSelector(FEATURED.config, (config) => config.hideControls),
-    calendarNotification: createSelector(FEATURED.config, (config) => config.calendarNotification),
     timeouts: createSelector(FEATURED.config, (config) => config.timeouts),
     localDbMailsListViewMode: createSelector(FEATURED.config, (config) => config.localDbMailsListViewMode),
     doNotRenderNotificationBadgeValue: createSelector(FEATURED.config, (config) => config.doNotRenderNotificationBadgeValue),
@@ -56,7 +56,8 @@ export const SETTINGS = (
                         (accumulator, {database}) => accumulator + Number(Boolean(database)),
                         0,
                     );
-                }),
+                },
+            ),
         } as const;
     }
 )();

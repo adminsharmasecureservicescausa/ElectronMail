@@ -1,15 +1,24 @@
 {
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
-    "target": "ES2021"
+    "typeRoots": [
+      "../../../node_modules/@types",
+      "../../../src/@types",
+      "../../../src/web/@types",
+      "./@types"
+    ]
   },
-  "include": [
-    "../../../src/@types/**/*",
-    "../../../src/web/@types/index.d.ts",
-    "../../../src/web/@types/electron-exposure.d.ts",
-    "./**/*"
-  ],
   "exclude": [
-    "./**/*.spec.ts"
-  ]
+    "./**/*.spec.ts",
+    "../../../scripts/**/*",
+    "../../../webpack-configs/*",
+    "../../../webpack-configs/**/*",
+    "../../../src/e2e/**/*",
+    "../../../src/shared/**/*",
+    "../../../src/electron-main/**/*",
+    "../../../src/electron-preload/**/*"
+  ],
+  "angularCompilerOptions": {
+    "strictTemplates": true
+  }
 }

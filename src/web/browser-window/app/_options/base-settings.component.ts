@@ -1,5 +1,5 @@
 import {AbstractControl, FormControl, FormGroup, Validators} from "@angular/forms";
-import {Component, ElementRef, Inject} from "@angular/core";
+import {Component, ElementRef, inject} from "@angular/core";
 import {distinctUntilChanged, distinctUntilKeyChanged, first, map} from "rxjs/operators";
 import {Observable, Subscription} from "rxjs";
 import type {OnDestroy, OnInit} from "@angular/core";
@@ -14,12 +14,17 @@ import {PACKAGE_GITHUB_PROJECT_URL_TOKEN} from "src/web/browser-window/app/app.c
 import {State} from "src/web/browser-window/app/store/reducers/options";
 
 @Component({
+    standalone: false,
     selector: "electron-mail-base-settings",
     templateUrl: "./base-settings.component.html",
     styleUrls: ["./base-settings.component.scss"],
     preserveWhitespaces: true,
 })
 export class BaseSettingsComponent implements OnInit, OnDestroy {
+    readonly PACKAGE_GITHUB_PROJECT_URL = inject(PACKAGE_GITHUB_PROJECT_URL_TOKEN);
+    private readonly store = inject<Store<State>>(Store);
+    private readonly elementRef = inject(ElementRef);
+
     readonly userDataDir = __METADATA__.electronLocations.userDataDir;
 
     readonly logLevels = LOG_LEVELS.map((value) => ({title: value.charAt(0).toUpperCase() + value.slice(1), value}));
@@ -32,7 +37,7 @@ export class BaseSettingsComponent implements OnInit, OnDestroy {
         {value: "light", title: "Light"},
     ];
 
-    readonly idleTimeLogOutSecValues: Array<Readonly<{ title: string; valueSec: number }>> = [
+    readonly idleTimeLogOutSecValues: Array<Readonly<{title: string; valueSec: number}>> = [
         {title: "Disabled", valueSec: 0},
         {title: "3 minutes", valueSec: 60 * 3},
         {title: "5 minutes", valueSec: 60 * 5},
@@ -68,15 +73,15 @@ export class BaseSettingsComponent implements OnInit, OnDestroy {
         ),
         spellcheck: new FormControl(),
         startHidden: new FormControl(),
+        suppressUpsellMessages: new FormControl(),
         themeSource: new FormControl(),
         unreadNotifications: new FormControl(),
         zoomFactor: new FormControl(),
-        calendarNotification: new FormControl(),
     };
 
     readonly form = new FormGroup(this.controls);
 
-    readonly colorPickerOpened: { bg: boolean; text: boolean; icon: boolean } = {bg: false, text: false, icon: false};
+    readonly colorPickerOpened: {bg: boolean; text: boolean; icon: boolean} = {bg: false, text: false, icon: false};
 
     readonly $trayIconColor: Observable<string>;
     readonly $unreadBgColor: Observable<string>;
@@ -88,12 +93,7 @@ export class BaseSettingsComponent implements OnInit, OnDestroy {
 
     private readonly subscription = new Subscription();
 
-    constructor(
-        @Inject(PACKAGE_GITHUB_PROJECT_URL_TOKEN)
-        public readonly PACKAGE_GITHUB_PROJECT_URL: string,
-        private readonly store: Store<State>,
-        private readonly elementRef: ElementRef,
-    ) {
+    constructor() {
         this.$trayIconColor = this.store.pipe(select(OptionsSelectors.CONFIG.trayIconColor));
         this.$unreadBgColor = this.store.pipe(select(OptionsSelectors.CONFIG.unreadBgColor));
         this.$unreadTextColor = this.store.pipe(select(OptionsSelectors.CONFIG.unreadTextColor));

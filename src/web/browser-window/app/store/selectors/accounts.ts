@@ -29,9 +29,14 @@ export const ACCOUNTS = {
     },
     loggedInAndUnreadSummary: createSelector(accountsSelector, (accounts) => {
         return accounts.reduce(
-            (accumulator, {notifications}) => {
+            (accumulator, {notifications, webviewSrcValues}) => {
                 accumulator.unread += notifications.unread;
-                if (!notifications.loggedIn) {
+                if (
+                    // taking into account only "mounted" accounts - those webview of which has already been "navigated" with some "src"
+                    // otherwise introduction of "unloaded" accounts feature breaks the "yellow dot" tray indicator logic
+                    Object.values(webviewSrcValues).some(Boolean)
+                    && !notifications.loggedIn
+                ) {
                     accumulator.hasLoggedOut = true;
                 }
                 return accumulator;

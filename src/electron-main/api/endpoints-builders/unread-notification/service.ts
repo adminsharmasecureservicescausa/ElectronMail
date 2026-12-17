@@ -1,5 +1,6 @@
 import electronLog from "electron-log";
 import {exec} from "child_process";
+import {pick} from "remeda";
 import {promisify} from "util";
 import {shouldInterruptAfterDeadline} from "quickjs-emscripten";
 
@@ -26,9 +27,7 @@ const resolveAugmentedRawMailsSerialized = (account: DeepReadonly<FsDbAccount>):
         augmentedRawMails.push(augmentRawMailWithFolders(mail, resolveFolderById, true));
     }
 
-    return JSON.stringify(
-        JSON.stringify(augmentedRawMails),
-    );
+    return JSON.stringify(JSON.stringify(augmentedRawMails));
 };
 
 export const resolveUnreadNotificationMessage = async (
@@ -36,6 +35,7 @@ export const resolveUnreadNotificationMessage = async (
     {login, title: alias}: Pick<AccountConfig, "login" | "title">,
     code: string,
 ): Promise<string> => {
+    // TODO quickJS: chunk mails to portions and process them in reduce/batch mode
     // TODO TS: don't hardcode the typings
     const evalCode = `
         (() => {
@@ -56,10 +56,10 @@ export const resolveUnreadNotificationMessage = async (
         })()
     `;
 
-    return (await resolveCachedQuickJSInstance()).evalCode(
-        evalCode,
-        {shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + evalCodeTimeout)},
-    ) as string;
+    // TODO quickJS: improve performance (execute function on context with preset variables/functions)
+    return (await resolveCachedQuickJSInstance()).evalCode(evalCode, {
+        shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + evalCodeTimeout),
+    }) as string;
 };
 
 export const executeUnreadNotificationShellCommand = async (
@@ -67,6 +67,7 @@ export const executeUnreadNotificationShellCommand = async (
     {login, title: alias}: Pick<AccountConfig, "login" | "title">,
     code: string,
 ): Promise<void> => {
+    // TODO quickJS: chunk mails to portions and process them in reduce/batch mode
     const evalCode = `
         (() => {
             let ${QUICK_JS_EVAL_CODE_VARIABLE_NAME};
@@ -89,26 +90,25 @@ export const executeUnreadNotificationShellCommand = async (
         })()
     `;
 
-    const {command, options} = (await resolveCachedQuickJSInstance()).evalCode(
-        evalCode,
-        {shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + evalCodeTimeout)},
-    ) as { command: string, options?: { cwd?: string, env?: Record<string, string> } };
+    // TODO quickJS: improve performance (execute function on context with preset variables/functions)
+    const {command, options} = (await resolveCachedQuickJSInstance()).evalCode(evalCode, {
+        shouldInterrupt: shouldInterruptAfterDeadline(Date.now() + evalCodeTimeout),
+    }) as {command: string; options?: {cwd?: string; env?: Record<string, string>}};
 
     if (!command) {
         logger.verbose(nameof(executeUnreadNotificationShellCommand), `skipping empty "${nameof(command)}" execution`);
         return;
     }
 
-    const execOptions: DeepReadonly<Parameters<typeof exec>>[1] = {
-        cwd: options?.cwd,
-        env: options?.env,
-    };
+    const execOptions: Parameters<typeof exec>[1] = {cwd: options?.cwd, env: options?.env};
 
     try {
         await promisify(exec)(command, execOptions);
-    } catch {
-        // we don't show/log a possibly sensitive data (like command to execute or its options)
-        // so the original error gets suppressed
-        throw new Error("Failed to execute a triggered by an unread desktop notification shell exec command!");
+    } catch (error) {
+        // we don't show/log a possibly sensitive data (like command to execute or its options), so the original error gets suppressed
+        throw new Error(
+            "Failed to execute a triggered by an unread desktop notification shell exec command: "
+                + JSON.stringify(pick(Object(error) as unknown as {errno: unknown; code: unknown}, ["errno", "code"])),
+        );
     }
 };

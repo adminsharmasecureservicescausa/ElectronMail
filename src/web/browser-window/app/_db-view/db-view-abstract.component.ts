@@ -5,15 +5,15 @@ import {select, Store} from "@ngrx/store";
 
 import {AccountsSelectors} from "src/web/browser-window/app/store/selectors";
 import {Instance, State} from "src/web/browser-window/app/store/reducers/db-view";
-import {NgChangesObservableComponent} from "src/web/browser-window/app/components/ng-changes-observable.component";
+import {NgChangesObservableDirective} from "src/web/browser-window/app/components/ng-changes-observable.directive";
 import {resolveInstance$} from "./util";
 import {WebAccountPk} from "src/web/browser-window/app/model";
 
 @Injectable({providedIn: "root"})
 export class AnimationFrameTickScheduler {
-    private isScheduled = false;
+    private readonly appRef = inject(ApplicationRef);
 
-    constructor(private readonly appRef: ApplicationRef) {}
+    private isScheduled = false;
 
     schedule(): void {
         if (this.isScheduled) return;
@@ -28,8 +28,8 @@ export class AnimationFrameTickScheduler {
 @Directive()
 // so weird not single-purpose directive huh, https://github.com/angular/angular/issues/30080#issuecomment-539194668
 // eslint-disable-next-line @angular-eslint/directive-class-suffix
-export abstract class DbViewAbstractComponent extends NgChangesObservableComponent {
-    @Input()
+export abstract class DbViewAbstractComponent extends NgChangesObservableDirective {
+    @Input({required: true})
     webAccountPk!: WebAccountPk;
 
     webAccountPk$: Observable<WebAccountPk> = this.ngChangesObservable("webAccountPk").pipe(
@@ -37,11 +37,13 @@ export abstract class DbViewAbstractComponent extends NgChangesObservableCompone
     );
 
     account$ = this.webAccountPk$.pipe(
-        mergeMap(({login}) => this.store.pipe(
-            select(AccountsSelectors.ACCOUNTS.pickAccount({login})),
-            mergeMap((value) => value ? [value] : EMPTY),
-            distinctUntilChanged(),
-        )),
+        mergeMap(({login}) =>
+            this.store.pipe(
+                select(AccountsSelectors.ACCOUNTS.pickAccount({login})),
+                mergeMap((value) => value ? [value] : EMPTY),
+                distinctUntilChanged(),
+            )
+        ),
     );
 
     onlineAndSignedIn$: Observable<boolean> = combineLatest([
@@ -65,7 +67,7 @@ export abstract class DbViewAbstractComponent extends NgChangesObservableCompone
     private readonly cdRef: ChangeDetectorRef;
     private readonly tickScheduler: AnimationFrameTickScheduler;
 
-    protected constructor() {
+    public constructor() {
         super();
         this.cdRef = inject(ChangeDetectorRef);
         this.tickScheduler = inject(AnimationFrameTickScheduler);

@@ -1,141 +1,113 @@
+import fastGlob from "fast-glob";
 import fs from "fs";
 import fsExtra from "fs-extra";
 import path from "path";
 
 import {applyPatch, assertPathIsInCwd, CONSOLE_LOG, execShell, resolveGitOutputBackupDir} from "scripts/lib";
-import {BINARY_NAME, WEB_CLIENTS_BLANK_HTML_FILE_NAME} from "src/shared/const";
 import {CWD_ABSOLUTE_DIR, GIT_CLONE_ABSOLUTE_DIR} from "scripts/const";
 import {PROTON_API_URL_PLACEHOLDER} from "src/shared/const/proton-url";
 import {PROVIDER_APP_NAMES, PROVIDER_REPO_MAP} from "src/shared/const/proton-apps";
+import {WEB_CLIENTS_BLANK_HTML_FILE_NAME} from "src/shared/const";
 
 const shouldFailOnBuildEnvVarName = "ELECTRON_MAIL_SHOULD_FAIL_ON_BUILD";
 
 const shouldFailOnBuild = Boolean(process.env[shouldFailOnBuildEnvVarName]);
 
-async function configure(
-    {cwd, envFileName = "./appConfig.json"}: { cwd: string, envFileName?: string },
-): Promise<{ configApiParam: string }> {
-    const configApiParam = `${BINARY_NAME}_API_PARAM`;
-    writeFile(
-        path.join(cwd, envFileName),
-        JSON.stringify({
-            [configApiParam]: {
-                // https://github.com/ProtonMail/WebClient/issues/166#issuecomment-561060855
-                api: PROTON_API_URL_PLACEHOLDER,
-                secure: "https://secure.protonmail.com",
-            },
-            // so "dsn: SENTRY_CONFIG[env].sentry" code line not throwing ("env" variable gets resolved with "dev" value)
-            // https://github.com/ProtonMail/WebClient/blob/aebd13605eec849bab199ffc0e58407a2e0d6537/env/config.js#L146
-            dev: {},
-        }, null, 2),
-    );
-    return {configApiParam};
-}
-
 function resolveWebpackConfigPatchingCode(
-    {
-        webpackConfigVarName,
-        repoType,
-        webpackIndexEntryItems,
-    }: {
-        webpackConfigVarName: string
-        repoType: keyof typeof PROVIDER_REPO_MAP,
-        webpackIndexEntryItems?: unknown,
-    },
+    {webpackConfigVarName, webpackIndexEntryItems}: {webpackConfigVarName: string; webpackIndexEntryItems?: unknown},
 ): string {
     const disableMangling = Boolean(webpackIndexEntryItems);
+    const disableMinimizing = true; // disable compression to workaround "heap out of memory" issue of the "github actions" job
     const result = `
-        ${webpackConfigVarName}.devtool = false;
+    ${webpackConfigVarName}.devtool = false;
 
-        Object.assign(
-            ${webpackConfigVarName}.optimization,
-            {
-                minimize: ${!disableMangling /* eslint-disable-line @typescript-eslint/restrict-template-expressions */},
-                moduleIds: "named",
+    Object.assign(
+        ${webpackConfigVarName}.optimization,
+        {
+            minimize: ${!disableMinimizing},
+            moduleIds: "named",
 
-                // allows resolving individual modules from "window.webpackJsonp"
-                concatenateModules: ${!disableMangling /* eslint-disable-line @typescript-eslint/restrict-template-expressions */},
+            // allows resolving individual modules from "window.webpackJsonp"
+            concatenateModules: ${!disableMangling},
 
-                // allows preserving in the bundle some constants we reference in the provider api code
-                // TODO proton v4: figure how to apply "usedExports: false" to specific files only
-                usedExports: ${!disableMangling /* eslint-disable-line @typescript-eslint/restrict-template-expressions */},
-            },
-        );
+            // allows preserving in the bundle some constants we reference in the provider api code
+            // TODO proton v4: figure how to apply "usedExports: false" to specific files only
+            usedExports: ${!disableMangling},
+        },
+    );
 
-        Object.assign(
-            ${webpackConfigVarName}.optimization,
-            {
-                chunkIds: "named",
-                ${disableMangling ? "mangleExports: false," : ""}
-            },
-        );
+    Object.assign(
+        ${webpackConfigVarName}.optimization,
+        {
+            chunkIds: "named",
+            ${disableMangling ? "mangleExports: false," : ""}
+        },
+    );
 
-        ${disableMangling
-        ? `webpackConfig.output.chunkLoadingGlobal = "webpackJsonp";`
-        : ""}
+    ${
+        disableMangling
+            ? `
+            webpackConfig.output.chunkLoadingGlobal = "webpackJsonp";
+            `
+            : ""
+    }
 
-        ${disableMangling
-        ? `
+    ${
+        disableMangling
+            ? `
             const terserPluginInstance = ${webpackConfigVarName}.optimization.minimizer
                 .find((plugin) => plugin.constructor.name === "TerserPlugin");
             if (!terserPluginInstance) {
                 throw new Error("TerserPlugin instance resolving failed");
             }
-            // terserPluginInstance.options.minify = false;
+            terserPluginInstance.options.minify = false;
             terserPluginInstance.options.parallel = false;
-            Object.assign(
-                ${repoType === "proton-drive" || repoType === "proton-vpn-settings"
-            ? 'terserPluginInstance.options.terserOptions'
-            : 'terserPluginInstance.options.minimizer.options'},
-                {
-                    // proton v4: needed to preserve original function names
-                    //            just "{keep_fnames: true, mangle: false}" is not sufficient
-                    ...({keep_fnames: true, compress: false}),
-                },
-            );
-        `
-        : `delete ${webpackConfigVarName}.optimization.minimizer;`}
+            const minimizerOptions = {
+                // proton v4: needed to preserve original function names
+                // just "{keep_fnames: true, mangle: false}" is not sufficient
+                ...({keep_fnames: true, compress: false}),
+            };
+            [
+                terserPluginInstance.options.terserOptions ?? (terserPluginInstance.options.terserOptions = {}),
+                (terserPluginInstance.options.minimizer ?? (terserPluginInstance.options.minimizer = {options: {}})),
+            ].forEach((value) => Object.assign(value, minimizerOptions));
+            `
+            : (disableMinimizing ? `${webpackConfigVarName}.optimization.minimizer = [];` : ``)
+    }
 
-        ${webpackIndexEntryItems
-        ? `{
+    ${
+        webpackIndexEntryItems
+            ? `{
             const items = ${JSON.stringify(webpackIndexEntryItems, null, 2)};
             ${webpackConfigVarName}.entry.index.unshift(...items);
-        }`
-        : ""}
+            }`
+            : ""
+    }
 
-        for (const rule of ${webpackConfigVarName}.module.rules) {
-            const babelLoaderOptions = (
-                typeof rule === "object"
-                &&
-                Array.isArray(rule.use)
-                &&
-                (rule.use.find((item) => item.loader === "babel-loader") || {}).options
-            );
-            if (babelLoaderOptions) {
-                babelLoaderOptions.compact = false;
-            }
+    ${webpackConfigVarName}.plugins = ${webpackConfigVarName}.plugins.filter((plugin) => {
+        switch (plugin.constructor.name) {
+            case "HtmlWebpackPlugin":
+                plugin.userOptions.minify = false;
+                break;
+            case "ImageminPlugin":
+                return false;
+            case "FaviconsWebpackPlugin":
+                return false;
+            case "OptimizeCSSAssetsPlugin":
+                return false;
+            case "OptimizeCssAssetsWebpackPlugin":
+                return false;
+            case "SourceMapDevToolPlugin":
+                return false;
+            case "HashedModuleIdsPlugin":
+                return false;
         }
+        return true;
+    });
 
-        ${webpackConfigVarName}.plugins = ${webpackConfigVarName}.plugins.filter((plugin) => {
-            switch (plugin.constructor.name) {
-                case "HtmlWebpackPlugin":
-                    plugin.userOptions.minify = false;
-                    break;
-                case "ImageminPlugin":
-                    return false;
-                case "FaviconsWebpackPlugin":
-                    return false;
-                case "OptimizeCSSAssetsPlugin":
-                    return false;
-                case "OptimizeCssAssetsWebpackPlugin":
-                    return false;
-                case "SourceMapDevToolPlugin":
-                    return false;
-                case "HashedModuleIdsPlugin":
-                    return false;
-            }
-            return true;
-        });
+    // console.log("======================================================");
+    // console.log(JSON.stringify(webpackConfig, null, 2));
+    // console.log("======================================================");
     `;
 
     return result;
@@ -147,24 +119,19 @@ function writeFile(file: string, content: Buffer | string): void {
     fs.writeFileSync(file, content);
 }
 
-async function cleanDestAndMoveToIt({src, dest}: { src: string, dest: string }): Promise<void> {
+async function cleanDestAndMoveToIt({src, dest}: {src: string; dest: string}): Promise<void> {
     CONSOLE_LOG(`Moving ${src} to ${dest} (cleaning destination dir before)`);
     assertPathIsInCwd(dest);
-    await execShell(["npx", ["--no", "rimraf", dest]]);
+    await execShell(["pnpm", ["exec", "rimraf", dest]]);
     await fsExtra.move(src, dest);
 }
 
 async function executeBuildFlow(
-    {
-        repoType,
-        repoRelativeDistDir = PROVIDER_REPO_MAP[repoType].repoRelativeDistDir,
-        destDir,
-        destSubFolder,
-    }: {
-        repoType: keyof typeof PROVIDER_REPO_MAP
-        repoRelativeDistDir?: string
-        destDir: string
-        destSubFolder: string
+    {repoType, repoRelativeDistDir = PROVIDER_REPO_MAP[repoType].repoRelativeDistDir, destDir, destSubFolder}: {
+        repoType: keyof typeof PROVIDER_REPO_MAP;
+        repoRelativeDistDir?: string;
+        destDir: string;
+        destSubFolder: string;
     },
 ): Promise<void> {
     const repoDir = path.join(GIT_CLONE_ABSOLUTE_DIR, "./WebClients");
@@ -172,7 +139,7 @@ async function executeBuildFlow(
     const repoDistDir = path.join(appDir, repoRelativeDistDir);
     const {tag} = PROVIDER_REPO_MAP[repoType];
 
-    const state: { buildingSetup: () => Promise<void> } = {
+    const state: {buildingSetup: () => Promise<void>} = {
         async buildingSetup() {
             state.buildingSetup = async () => Promise.resolve(); // one run per "repo type" only needed
 
@@ -180,14 +147,12 @@ async function executeBuildFlow(
             if (fsExtra.pathExistsSync(path.join(repoDir, ".git"))) {
                 await execShell(["git", ["reset", "--hard", "origin/main"], {cwd: repoDir}]);
                 await execShell(["git", ["clean", "-fdx"], {cwd: repoDir}]);
-                if (
-                    !(await execShell(["git", ["tag"], {cwd: repoDir}], {printStdOut: false})).stdout.trim().includes(tag)
-                ) {
+                if (!(await execShell(["git", ["tag"], {cwd: repoDir}], {printStdOut: false})).stdout.trim().includes(tag)) {
                     await execShell(["git", ["fetch", "--force", "--all", "--tags"], {cwd: repoDir}]);
                 }
             } else { // cloning
                 assertPathIsInCwd(repoDir);
-                await execShell(["npx", ["--no", "rimraf", repoDir]]);
+                await execShell(["pnpm", ["exec", "rimraf", repoDir]]);
                 fsExtra.ensureDirSync(repoDir);
                 await execShell(["git", ["clone", "https://github.com/ProtonMail/WebClients.git", repoDir]]);
                 await execShell(["git", ["show", "--summary"], {cwd: repoDir}]);
@@ -201,17 +166,20 @@ async function executeBuildFlow(
                 const scriptCriteria = {key: "postinstall", value: "is-ci || (husky install; yarn run config-app)"} as const;
                 const packageJSONFileLocation = path.join(repoDir, "./package.json");
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                const packageJSON: { scripts: Record<string, string> } = JSON.parse(fs.readFileSync(packageJSONFileLocation).toString());
+                const packageJSON: {scripts: Record<string, string>} = JSON.parse(fs.readFileSync(packageJSONFileLocation).toString());
 
                 if (
-                    Object
-                        .entries(packageJSON.scripts)
-                        .some(([key, value]) => key === scriptCriteria.key && value === scriptCriteria.value)
+                    Object.entries(packageJSON.scripts).some(([key, value]) => key === scriptCriteria.key && value === scriptCriteria.value)
                 ) {
                     CONSOLE_LOG(`Dropping "${scriptCriteria.key}" script from the ${packageJSONFileLocation} file...`);
                     delete packageJSON.scripts[scriptCriteria.key];
                     fs.writeFileSync(packageJSONFileLocation, JSON.stringify(packageJSON, null, 2));
                 }
+            }
+
+            // eslint-disable-next-line import-x/no-relative-parent-imports
+            for (const patchFileName of (await import("../../patches/protonmail/meta.json", {with: {type: "json"}})).default[repoType]) {
+                await applyPatch({patchFile: path.join(CWD_ABSOLUTE_DIR, "./patches/protonmail", patchFileName), cwd: repoDir});
             }
 
             if (process.env.CI) { // TODO drop "yarn install" hacks when executing on CI env
@@ -220,26 +188,26 @@ async function executeBuildFlow(
                 //     YN0018: │ sieve.js@https://github.com/ProtonMail/sieve.js.git#commit=a09ab52092164af74278e77612a091e730e9b7e9: The remote archive doesn't match the expected checksum
                 // see https://github.com/yarnpkg/berry/issues/1142 and https://github.com/yarnpkg/berry/issues/1989 for details
                 await execShell(["yarn", ["cache", "clean", "--all"], {cwd: repoDir}]);
-                await execShell([
-                    "yarn", ["install"],
-                    {
-                        cwd: repoDir,
-                        env: {
-                            ...process.env,
-                            PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "1",
-                            YARN_CHECKSUM_BEHAVIOR: "update",
-                            YARN_ENABLE_IMMUTABLE_INSTALLS: "false",
-                        },
+                await execShell(["yarn", ["install"], {
+                    cwd: repoDir,
+                    env: {
+                        ...process.env,
+                        PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "1",
+                        YARN_CHECKSUM_BEHAVIOR: "update",
+                        YARN_ENABLE_IMMUTABLE_INSTALLS: "false",
                     },
-                ]);
+                }]);
             } else {
-                await execShell(["yarn", ["install"], {cwd: repoDir}], {printStdOut: false});
+                await execShell(["yarn", ["install", "--network-timeout", "100000"], {cwd: repoDir}], {printStdOut: true});
             }
 
-            // eslint-disable-next-line import/no-relative-parent-imports
-            for (const patchFileName of (await import("../../patches/protonmail/meta.json", {assert: {type: "json"}})).default[repoType]) {
+            for (
+                const patchFileName of // eslint-disable-next-line import-x/no-relative-parent-imports
+                (await import("../../patches/protonmail/after_node_modules_installed/meta.json", {with: {type: "json"}}))
+                    .default[repoType]
+            ) {
                 await applyPatch({
-                    patchFile: path.join(CWD_ABSOLUTE_DIR, "./patches/protonmail", patchFileName),
+                    patchFile: path.join(CWD_ABSOLUTE_DIR, "./patches/protonmail/after_node_modules_installed", patchFileName),
                     cwd: repoDir,
                 });
             }
@@ -260,7 +228,7 @@ async function executeBuildFlow(
 
         if (fsExtra.pathExistsSync(repoDistBackupDir)) { // taking "dist" from the backup
             assertPathIsInCwd(repoDistDir);
-            await execShell(["npx", ["--no", "rimraf", repoDistDir]]);
+            await execShell(["pnpm", ["exec", "rimraf", repoDistDir]]);
             const src = repoDistBackupDir;
             const dest = repoDistDir;
             CONSOLE_LOG(`Copying backup ${src} to ${dest}`);
@@ -271,65 +239,63 @@ async function executeBuildFlow(
             } else { // building
                 await state.buildingSetup();
 
-                const {configApiParam} = await configure({cwd: appDir});
                 const publicPath: string | undefined = PROVIDER_REPO_MAP[repoType].basePath
                     ? `/${PROVIDER_REPO_MAP[repoType].basePath}/`
                     : undefined;
-
-                if (repoType === "proton-mail" || repoType === "proton-calendar") {
-                    const webpackIndexEntryItems = repoType === "proton-mail" || repoType === "proton-calendar"
+                const disableMangling = ((): boolean => {
+                    const webpackIndexEntryItems = "webpackIndexEntryItems" in PROVIDER_REPO_MAP[repoType].protonPack
                         ? PROVIDER_REPO_MAP[repoType].protonPack.webpackIndexEntryItems
-                        : undefined;
-
+                        : null;
                     // https://github.com/ProtonMail/proton-pack/tree/2e44d5fd9d2df39787202fc08a90757ea47fe480#how-to-configure
                     writeFile(
                         path.join(appDir, "./proton.config.js"),
                         `
                         module.exports = (webpackConfig) => {
-                        ${
-                            resolveWebpackConfigPatchingCode({
-                                webpackConfigVarName: "webpackConfig",
-                                repoType,
-                                webpackIndexEntryItems,
-                            })
-                        }
+                        ${resolveWebpackConfigPatchingCode({webpackConfigVarName: "webpackConfig", webpackIndexEntryItems})}
                         return webpackConfig;
                         }`,
                     );
-                }
+                    return Boolean(webpackIndexEntryItems);
+                })();
 
                 assertPathIsInCwd(repoDistDir);
-                await execShell(["npx", ["--no", "rimraf", repoDistDir]]);
+                await execShell(["pnpm", ["exec", "rimraf", repoDistDir]]);
 
-                await execShell(
-                    [
-                        "yarn",
-                        [
-                            "workspace",
-                            repoType,
-                            "run",
-                            "proton-pack",
-                            "build",
-                            // SRI disabled by patching as "--no-sri" doesn't make effect
-                            // "--no-sri", // the API URL gets injected dynamically by custom protocol which obviously breaks SRI stuff
-                            `--api=${configApiParam}`,
-                            `--appMode=bundle`, // standalone | sso | bundle
-                            ...(publicPath ? [`--publicPath=${publicPath}`] : []),
-                            // eslint-disable-next-line
-                            // https://github.com/ProtonMail/WebClients/blob/8d7f8a902034405988bd70431c714e9fdbb37a1d/packages/pack/bin/protonPack#L38
-                            // `--appMode=bundle`,
-                        ],
-                        {
-                            cwd: repoDir,
-                            env: {
-                                ...process.env,
-                                ...(publicPath && {PUBLIC_PATH: publicPath}),
-                                NODE_ENV: "production",
-                            },
+                {
+                    await execShell(["yarn", [
+                        "workspace",
+                        repoType,
+                        "run",
+                        "proton-pack",
+                        "build",
+                        ...(publicPath ? [`--publicPath=${publicPath}`] : []),
+                        "--no-api-proxy",
+                        "--no-sri",
+                        `--api=${PROTON_API_URL_PLACEHOLDER}`,
+                        `--appMode=standalone`,
+                        ...(repoType == "proton-drive" ? ["--handleSupportAndErrors", "--optimizeAssets", "--noLogicalScss"] : []),
+                        // ...(disableMangling ? ["--babelLoader"] : []),
+                    ], {
+                        cwd: repoDir,
+                        env: {
+                            ...process.env,
+                            ...(publicPath && {PUBLIC_PATH: publicPath}),
+                            NODE_ENV: "production",
+                            // picked "build" task of "applications/<app>/package.json", "package.json" patching tracks the change
+                            TS_NODE_PROJECT: path.join(repoDir, "tsconfig.webpack.json"),
+                            // force "commonjs"
+                            ...(disableMangling && {ELECTRON_MAIL_ALLOW_MONKEY_PATCHING: "1"}),
                         },
-                    ],
-                    publicPath ? {printEnvWhitelist: ["PUBLIC_PATH"]} : undefined,
-                );
+                    }], publicPath ? {printEnvWhitelist: ["PUBLIC_PATH"]} : undefined);
+                }
+
+                if (repoType === "proton-drive") {
+                    // WARN if path changes, search "Service-Worker-Allowed" keyword in "src/electron-main" and make needed adjustments
+                    const downloadSW = path.join(repoDistDir, "downloadSW.js");
+                    if (fastGlob.sync(downloadSW, {deep: 1, onlyFiles: true, stats: false}).length !== 1) {
+                        throw new Error(`Failed to resolve "${downloadSW}" assets file`);
+                    }
+                }
             }
 
             writeFile(
@@ -351,7 +317,7 @@ async function executeBuildFlow(
                 const src = repoDistDir;
                 const dest = repoDistBackupDir;
                 assertPathIsInCwd(dest);
-                await execShell(["npx", ["--no", "rimraf", dest]]);
+                await execShell(["pnpm", ["exec", "rimraf", dest]]);
                 CONSOLE_LOG(`Backup ${src} to ${dest}`);
                 await fsExtra.copy(src, dest);
             }
@@ -362,12 +328,8 @@ async function executeBuildFlow(
     }
 }
 
-export const buildProtonClients = async ({destDir}: { destDir: string }): Promise<void> => {
+export const buildProtonClients = async ({destDir}: {destDir: string}): Promise<void> => {
     for (const repoType of PROVIDER_APP_NAMES) {
-        await executeBuildFlow({
-            repoType,
-            destDir,
-            destSubFolder: PROVIDER_REPO_MAP[repoType].basePath,
-        });
+        await executeBuildFlow({repoType, destDir, destSubFolder: PROVIDER_REPO_MAP[repoType].basePath});
     }
 };

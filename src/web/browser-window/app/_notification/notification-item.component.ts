@@ -5,6 +5,7 @@ import {formatDate} from "@angular/common";
 import {NotificationItem} from "src/web/browser-window/app/store/actions/notification";
 
 @Component({
+    standalone: false,
     selector: "electron-mail-notification-item",
     templateUrl: "./notification-item.component.html",
     styleUrls: ["./notification-item.component.scss"],
@@ -24,14 +25,14 @@ export class NotificationItemComponent {
 
     private _item!: NotificationItem;
 
-    @Input()
+    @Input({required: true})
     set item(item: NotificationItem) {
         this._item = item;
         this.message = item.type_ === "update"
             ? (
                 item.data.newReleaseItems
                     .map(({title, url, date}) => {
-                        const hint = `Published at: ${formatDate(date, "medium", this.locale)}`;
+                        const hint = formatDate(date, "medium", this.locale);
                         return url
                             ? `<a href="${url}" title="${hint}">${title}</a>`
                             : `<snap title="${hint}">${title}</snap>`;

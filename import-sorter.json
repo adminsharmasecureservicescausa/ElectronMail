@@ -2,9 +2,10 @@
   "root": true,
   "bracketSpacing": false,
   "sortImportsBy": "names",
+  "quoteMark": "double",
   "groupRules": [
     {},
-    "^(scripts/|src/|webpack-configs/|webpack-configs/|\\./|\\.\\./)"
+    "^(scripts/|src/|webpack-configs/|\\./|\\.\\./)"
   ],
   "wrappingStyle": {
     "maxBindingNamesPerLine": 0,
@@ -15,5 +16,8 @@
   },
   "keepUnused": [
     ".*"
+  ],
+  "excludeGlob": [
+    "/{node_modules,app,app-dev,dist,output}/**/*"
   ]
 }

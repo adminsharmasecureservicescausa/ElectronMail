@@ -1,9 +1,9 @@
-import {ChangeDetectionStrategy, Component, Inject, Injector} from "@angular/core";
+import {ChangeDetectionStrategy, Component} from "@angular/core";
 import {debounceTime, distinctUntilChanged, filter, map, pairwise, takeUntil, withLatestFrom} from "rxjs/operators";
 import {fromEvent, merge, Subscription} from "rxjs";
 import type {OnInit} from "@angular/core";
 
-import {AbstractMonacoEditorComponent} from "src/web/browser-window/app/components/abstract-monaco-editor.component";
+import {AbstractMonacoEditorDirective} from "src/web/browser-window/app/components/abstract-monaco-editor.directive";
 import {formatCodeLines} from "src/web/browser-window/app/store/util";
 import {ONE_SECOND_MS} from "src/shared/const";
 import {resolveInstance$} from "./util";
@@ -25,7 +25,7 @@ const codeSnippets = ([
         value: `
                 filterMessage(({ParsedHeaders}) => {
                     return Object
-                        .entries(ParsedHeaders)
+                        .entries(ParsedHeaders || {})
                         .some(([name, value]) => name.toLowerCase() === "content-type" && value === "text/plain")
                 })
             `,
@@ -54,12 +54,13 @@ const codeSnippets = ([
 ] as const).map(formatCodeLines);
 
 @Component({
+    standalone: false,
     selector: "electron-mail-db-view-monaco-editor",
     templateUrl: "./db-view-monaco-editor.component.html",
     styleUrls: ["./db-view-monaco-editor.component.scss"],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class DbViewMonacoEditorComponent extends AbstractMonacoEditorComponent implements OnInit {
+export class DbViewMonacoEditorComponent extends AbstractMonacoEditorDirective implements OnInit {
     readonly instance$ = resolveInstance$(this.store, this.ngChangesObservable("login"));
 
     readonly folders$ = this.instance$.pipe(
@@ -75,8 +76,8 @@ export class DbViewMonacoEditorComponent extends AbstractMonacoEditorComponent i
 
     private selectedMail = false;
 
-    constructor(@Inject(Injector) injector: Injector) {
-        super(injector, () => this.codeSnippets[0]?.value ?? "");
+    constructor() {
+        super(() => this.codeSnippets[0]?.value ?? "");
     }
 
     protected parentElSelectorForGettingWidth(): string {

@@ -1,10 +1,12 @@
-import {addDocumentToIndex, createIndex, removeDocumentFromIndex} from "ndx";
+import {addDocumentToIndex, createIndex, removeDocumentFromIndex, vacuumIndex} from "ndx";
 import {expandTerm, query} from "ndx-query";
+import type {QueryResult} from "ndx-query";
 import {Subscription} from "rxjs";
 
 import {buildLoggerBundle, resolveIpcMainApi} from "src/electron-preload/lib/util";
 import {htmlToText} from "src/shared/util/html-to-text";
-import {INDEXABLE_MAIL_FIELDS, IndexableMail, IndexableMailId, MailAddress, MailsIndex, MIME_TYPES} from "src/shared/model/database";
+import {INDEXABLE_MAIL_FIELDS, IndexableMail, MailAddress, MIME_TYPES} from "src/shared/model/database";
+import {readMailBody} from "src/shared/util/entity";
 
 const logger = buildLoggerBundle(__filename);
 
@@ -31,87 +33,40 @@ const lowerCaseFilter = (term: string): string => {
 
 type tokenizerType = (value: string) => string[];
 
-const tokenizer: tokenizerType = (
-    (): tokenizerType => {
-        const tokenizeRe = /[\s-]+/; // whitespace and hyphen
-        const result: tokenizerType = (value) => {
-            return value.trim().split(tokenizeRe);
-        };
-        return result;
-    }
-)();
+const tokenizer: tokenizerType = ((): tokenizerType => {
+    const tokenizeRe = /[\s-]+/; // whitespace and hyphen
+    const result: tokenizerType = (value) => {
+        return value.trim().split(tokenizeRe);
+    };
+    return result;
+})();
 
 type trimNonLetterCharactersFilterType = (value: string) => string;
 
-const trimNonLetterCharactersFilter: trimNonLetterCharactersFilterType = (
-    (): trimNonLetterCharactersFilterType => {
-        // TODO make sure all the possible unicode categories listed here except {L} and {N}
-        const toTrim = "[\\p{M}\\p{Z}\\p{S}\\p{P}\\p{C}]+";
-        const startEndTrimmingRe = new RegExp(`(^${toTrim})|(${toTrim}$)`, "gu");
+const trimNonLetterCharactersFilter: trimNonLetterCharactersFilterType = ((): trimNonLetterCharactersFilterType => {
+    // TODO make sure all the possible unicode categories listed here except {L} and {N}
+    const toTrim = "[\\p{M}\\p{Z}\\p{S}\\p{P}\\p{C}]+";
+    const startEndTrimmingRe = new RegExp(`(^${toTrim})|(${toTrim}$)`, "gu");
 
-        return (value: string) => value.replace(startEndTrimmingRe, "");
-    }
-)();
+    return (value: string) => value.replace(startEndTrimmingRe, "");
+})();
 
-function htmlToTextViaIframe(html: string): string {
-    const csp = `default-src 'none';`;
-    const iframe = document.createElement("iframe");
-    const parent = document.body;
-
-    iframe.setAttribute(
-        "sandbox",
-        "allow-same-origin", // exclusion required to be able to call "document.open()" on iframe
-    );
-    iframe.setAttribute("csp", csp);
-
-    const {contentWindow} = parent.appendChild(iframe);
-
-    if (!contentWindow) {
-        throw new Error(`Failed to prepare email rendering "iframe"`);
-    }
-
-    contentWindow.document.open();
-    contentWindow.document.write(
-        `
-            <html>
-            <head>
-                <meta http-equiv="Content-Security-Policy" content="${csp}">
-                <meta http-equiv="X-Content-Security-Policy" content="${csp}">
-            </head>
-            <body>
-                ${html}
-            </body>
-            </html>
-        `,
-    );
-    contentWindow.document.close();
-
-    const {innerText: result} = contentWindow.document.body;
-
-    parent.removeChild(iframe);
-
-    return result;
-}
-
-function buildFieldDescription(): DeepReadonly<Record<typeof INDEXABLE_MAIL_FIELDS[number], {
-    accessor: (doc: IndexableMail) => string;
-    boost: number;
-}>> {
+function buildFieldDescription(): DeepReadonly<
+    Record<typeof INDEXABLE_MAIL_FIELDS[number], {accessor: (doc: IndexableMail) => string; boost: number}>
+> {
     const joinListBy = " ";
     const buildMailAddressGetter: (address: MailAddress) => string = (address) => {
-        return [
-            ...(address.name ? [address.name] : []),
-            address.address,
-        ].join(joinListBy);
+        return [...(address.name ? [address.name] : []), address.address].join(joinListBy);
     };
 
     return {
-        subject: {
-            accessor: ({subject}) => subject,
-            boost: 7,
-        },
+        subject: {accessor: ({subject}) => subject, boost: 7},
         body: {
-            accessor: ({body, subject, mimeType}) => {
+            accessor: (mail) => {
+                const {subject, mimeType} = mail;
+                // decompressed here and not in the main process, so only the body of the mail being indexed is held decompressed
+                const body = readMailBody(mail);
+
                 if (mimeType === MIME_TYPES.PLAINTEXT) {
                     return body;
                 }
@@ -123,54 +78,31 @@ function buildFieldDescription(): DeepReadonly<Record<typeof INDEXABLE_MAIL_FIEL
                         const msg = `falling back to iframe-based "html-to-text" conversion`;
                         logger.error(msg, "error: ", error);
                         logger.verbose(msg, "subject: ", subject);
-
-                        return htmlToTextViaIframe(
-                            body,
-                        );
+                        return body;
                     }
                     throw error;
                 }
             },
             boost: 5,
         },
-        sender: {
-            accessor: ({sender}) => buildMailAddressGetter(sender),
-            boost: 1,
-        },
-        toRecipients: {
-            accessor: ({toRecipients}) => toRecipients
-                .map(buildMailAddressGetter)
-                .join(joinListBy),
-            boost: 1,
-        },
-        ccRecipients: {
-            accessor: ({ccRecipients}) => ccRecipients
-                .map(buildMailAddressGetter)
-                .join(joinListBy),
-            boost: 1,
-        },
-        bccRecipients: {
-            accessor: ({bccRecipients}) => bccRecipients
-                .map(buildMailAddressGetter)
-                .join(joinListBy),
-            boost: 1,
-        },
-        attachments: {
-            accessor: ({attachments}) => attachments
-                .map(({name}) => name)
-                .join(joinListBy),
-            boost: 1,
-        },
-        mimeType: {
-            accessor: ({mimeType}) => mimeType,
-            boost: 0,
-        },
+        sender: {accessor: ({sender}) => buildMailAddressGetter(sender), boost: 1},
+        toRecipients: {accessor: ({toRecipients}) => toRecipients.map(buildMailAddressGetter).join(joinListBy), boost: 1},
+        ccRecipients: {accessor: ({ccRecipients}) => ccRecipients.map(buildMailAddressGetter).join(joinListBy), boost: 1},
+        bccRecipients: {accessor: ({bccRecipients}) => bccRecipients.map(buildMailAddressGetter).join(joinListBy), boost: 1},
+        attachments: {accessor: ({attachments}) => attachments.map(({name}) => name).join(joinListBy), boost: 1},
+        mimeType: {accessor: ({mimeType}) => mimeType, boost: 0},
     };
 }
 
-export function createMailsIndex(): MailsIndex {
+type MailsIndexKey = Readonly<Pick<IndexableMail, "pk">>;
+
+export function createMailsIndex(): {
+    add: (mail: IndexableMail) => void;
+    remove: (id: MailsIndexKey["pk"]) => void;
+    search: (q: string) => {items: Array<QueryResult<MailsIndexKey["pk"]>>; expandedTerms: string[]};
+} {
     const fieldDescription = buildFieldDescription();
-    const index = createIndex<IndexableMailId>(Object.keys(fieldDescription).length);
+    const index = createIndex<MailsIndexKey>(Object.keys(fieldDescription).length);
     const fields = Object.values(fieldDescription);
     const fieldAccessors = fields.map((field) => field.accessor);
     const fieldBoostFactors = fields.map((field) => field.boost);
@@ -179,50 +111,51 @@ export function createMailsIndex(): MailsIndex {
             lowerCaseFilter(term),
         );
     };
+    // "removeDocumentFromIndex" leaves the postings in the index until "vacuumIndex" gets called, so each indexed version
+    // of a mail gets its own key, this way "query" can skip the leftovers of older versions and "vacuumIndex" can drop them
+    const keys = new Map<MailsIndexKey["pk"], MailsIndexKey>();
+    const removedKeys = new Set<MailsIndexKey>();
+    const remove = (pk: MailsIndexKey["pk"]): void => {
+        const key = keys.get(pk);
+        if (!key) {
+            return;
+        }
+        keys.delete(pk);
+        removeDocumentFromIndex(index, removedKeys, key);
+        // vacuuming walks through the whole index, so it only happens once removed docs make up a good part of it
+        if (removedKeys.size >= Math.max(100, index.docs.size / 4)) {
+            vacuumIndex(index, removedKeys);
+        }
+    };
 
     return {
-        add: (mail) => addDocumentToIndex(
-            index,
-            fieldAccessors,
-            tokenizer,
-            termFilter,
-            mail.pk,
-            mail,
-        ),
-        remove: (id) => {
-            removeDocumentFromIndex(index, new Set<IndexableMailId>(), id);
+        add: (mail) => {
+            // mails get indexed again on every update (read flag, labels, etc), so the previous version has to go first
+            remove(mail.pk);
+            const key = {pk: mail.pk};
+            keys.set(mail.pk, key);
+            addDocumentToIndex(index, fieldAccessors, tokenizer, termFilter, key, mail);
         },
+        remove,
         search: (q) => {
             return {
-                items: query(
-                    index,
-                    fieldBoostFactors,
-                    1.2,
-                    0.75,
-                    tokenizer,
-                    termFilter,
-                    undefined,
-                    q,
-                ),
+                items: query(index, fieldBoostFactors, 1.2, 0.75, tokenizer, termFilter, removedKeys, q)
+                    .map(({key, score}) => ({key: key.pk, score})),
                 expandedTerms: expandTerm(index, q),
             };
         },
     };
 }
 
-export function addToMailsIndex(
-    index: MailsIndex,
-    mails: IndexableMail[],
-): void {
+type MailsIndex = ReturnType<typeof createMailsIndex>;
+
+export function addToMailsIndex(index: MailsIndex, mails: IndexableMail[]): void {
     for (const mail of mails) {
         index.add(mail);
     }
 }
 
-export function removeMailsFromIndex(
-    index: MailsIndex,
-    pks: Array<Pick<IndexableMail, "pk">>,
-): void {
+export function removeMailsFromIndex(index: MailsIndex, pks: Array<Pick<IndexableMail, "pk">>): void {
     for (const {pk} of pks) {
         index.remove(pk);
     }
