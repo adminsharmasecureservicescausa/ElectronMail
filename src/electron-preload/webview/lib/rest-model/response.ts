@@ -1,12 +1,9 @@
 import {Contact, Context, Conversation, Message} from "src/electron-preload/webview/lib/rest-model/response-entity/mail";
 import {Event} from "src/electron-preload/webview/lib/rest-model/response-entity/event";
 import {Label} from "src/electron-preload/webview/lib/rest-model/response-entity/folder";
-import {NumericBoolean} from "src/shared/model/common";
-
-export const SUCCESS_RESPONSE = 1000;
 
 export interface Response {
-    Code: typeof SUCCESS_RESPONSE | number;
+    Code: number; // 1000 - success
 }
 
 export interface ConversationResponse extends Response {
@@ -17,7 +14,7 @@ export interface ConversationResponse extends Response {
 export interface ConversationsResponse extends Response {
     Total: number;
     Limit: number;
-    Conversations: Array<Conversation & Context & { Time: number }>;
+    Conversations: Array<Conversation & Context & {Time: number}>;
 }
 
 export interface MessageResponse extends Response {
@@ -27,16 +24,11 @@ export interface MessageResponse extends Response {
 export interface MessagesResponse extends Response {
     Total: number;
     Limit: number;
-    Messages: Array<StrictOmit<Message,
-        | "Attachments"
-        | "Body"
-        | "Header"
-        | "MIMEType"
-        | "ParsedHeaders"
-        | "ReplyTo"
-        | "ReplyTos"
-        | "SpamScore"> &
-        { HasAttachment: NumericBoolean }>;
+    Messages: Array<Omit<Message, "Body" | "Attachments" | "MIMEType" | "ParsedHeaders">>;
+}
+
+export interface MessagesCountResponse extends Response {
+    Counts: Array<{LabelID: string; Total: number; Unread: number}>;
 }
 
 export interface ContactResponse extends Response {
@@ -46,7 +38,7 @@ export interface ContactResponse extends Response {
 export interface ContactsResponse extends Response {
     Total: number;
     Limit: number;
-    Contacts: Array<StrictOmit<Contact, "Cards" | "ContactEmails">>;
+    Contacts: Array<Omit<Contact, "Cards" | "ContactEmails">>;
 }
 
 export interface LabelsResponse extends Response {

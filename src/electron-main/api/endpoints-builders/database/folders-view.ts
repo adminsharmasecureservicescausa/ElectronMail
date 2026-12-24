@@ -1,67 +1,58 @@
-import {omit, pipe, sortBy} from "remeda";
+import {omit} from "remeda";
 
 import {buildAccountFoldersResolver} from "src/electron-main/database/util";
 import {CONVERSATION_TYPE, ConversationEntry, FsDbAccount, SYSTEM_FOLDER_IDENTIFIERS, View} from "src/shared/model/database";
 import {mailDateComparatorDefaultsToDesc, walkConversationNodesTree} from "src/shared/util";
 
-type splitAndFormatAndFillSummaryFoldersType = (folders: View.Folder[]) => { system: View.Folder[]; custom: View.Folder[] };
+type splitAndFormatAndFillSummaryFoldersType = (folders: View.Folder[]) => {system: View.Folder[]; custom: View.Folder[]};
 
 // TODO move the "formatting" and "filling the summary" actions to individual functions
-export const splitAndFormatAndFillSummaryFolders: splitAndFormatAndFillSummaryFoldersType = (
-    () => {
-        const resolveSystemFolderCustomizer = (() => {
-            const customizers = { // just "order" value is set for now, later the icon/etc props might be added
-                [SYSTEM_FOLDER_IDENTIFIERS["Virtual Unread"]]: {order: 0},
-                [SYSTEM_FOLDER_IDENTIFIERS["Inbox"]]: {order: 1},
-                [SYSTEM_FOLDER_IDENTIFIERS["Drafts"]]: {order: 2},
-                [SYSTEM_FOLDER_IDENTIFIERS["Sent"]]: {order: 3},
-                [SYSTEM_FOLDER_IDENTIFIERS["Starred"]]: {order: 4},
-                [SYSTEM_FOLDER_IDENTIFIERS["Archive"]]: {order: 5},
-                [SYSTEM_FOLDER_IDENTIFIERS["Spam"]]: {order: 6},
-                [SYSTEM_FOLDER_IDENTIFIERS["Trash"]]: {order: 7},
-                [SYSTEM_FOLDER_IDENTIFIERS["All Mail"]]: {order: 8},
-            } as const;
-            return ({id}: View.Folder) => customizers[id] ?? undefined;
-        })();
-        const sortFolders = sortBy(
-            (folder: View.Folder) => (resolveSystemFolderCustomizer(folder) ?? {order: folder.name}).order,
-        );
-        const result: splitAndFormatAndFillSummaryFoldersType = (folders) => {
-            const bundle = {
-                system: pipe(
-                    folders.filter(({id}) => SYSTEM_FOLDER_IDENTIFIERS._.isValidValue(id)),
-                    sortFolders,
-                ),
-                custom: pipe(
-                    folders.filter(({id}) => !SYSTEM_FOLDER_IDENTIFIERS._.isValidValue(id)),
-                    sortFolders,
-                ),
-            } as const;
+export const splitAndFormatAndFillSummaryFolders: splitAndFormatAndFillSummaryFoldersType = (() => {
+    const resolveSystemFolderCustomizer = (() => {
+        const customizers = { // just "order" value is set for now, later the icon/etc props might be added
+            [SYSTEM_FOLDER_IDENTIFIERS["Virtual Unread"]]: {order: 0},
+            [SYSTEM_FOLDER_IDENTIFIERS["Inbox"]]: {order: 1},
+            [SYSTEM_FOLDER_IDENTIFIERS["Drafts"]]: {order: 2},
+            [SYSTEM_FOLDER_IDENTIFIERS["Sent"]]: {order: 3},
+            [SYSTEM_FOLDER_IDENTIFIERS["Starred"]]: {order: 4},
+            [SYSTEM_FOLDER_IDENTIFIERS["Archive"]]: {order: 5},
+            [SYSTEM_FOLDER_IDENTIFIERS["Spam"]]: {order: 6},
+            [SYSTEM_FOLDER_IDENTIFIERS["Trash"]]: {order: 7},
+            [SYSTEM_FOLDER_IDENTIFIERS["All Mail"]]: {order: 8},
+        } as const;
+        return ({id}: View.Folder) => customizers[id] ?? {order: -1};
+    })();
+    const result: splitAndFormatAndFillSummaryFoldersType = (folders) => {
+        const systemFolderSortBy = (folder: View.Folder): number => resolveSystemFolderCustomizer(folder).order;
+        const customFolderSortBy = (folder: View.Folder): string => String(folder.name);
+        const bundle = {
+            system: [...folders.filter(({id}) => SYSTEM_FOLDER_IDENTIFIERS._.isValidValue(id))]
+                .sort((a, b) => systemFolderSortBy(a) - systemFolderSortBy(b)),
+            custom: [...folders.filter(({id}) => !SYSTEM_FOLDER_IDENTIFIERS._.isValidValue(id))]
+                .sort((a, b) => customFolderSortBy(a).localeCompare(customFolderSortBy(b))),
+        } as const;
 
-            [...bundle.system, ...bundle.custom].forEach((folder) => {
-                folder.size = 0;
-                folder.unread = 0;
+        [...bundle.system, ...bundle.custom].forEach((folder) => {
+            folder.size = 0;
+            folder.unread = 0;
 
-                walkConversationNodesTree(folder.rootConversationNodes, ({mail}) => {
-                    if (!mail || !mail.folders.includes(folder)) {
-                        return;
-                    }
+            walkConversationNodesTree(folder.rootConversationNodes, ({mail}) => {
+                if (!mail || !mail.folders.includes(folder)) {
+                    return;
+                }
 
-                    folder.size++;
-                    folder.unread += Number(mail.unread);
-                });
+                folder.size++;
+                folder.unread += Number(mail.unread);
             });
+        });
 
-            return bundle;
-        };
+        return bundle;
+    };
 
-        return result;
-    }
-)();
+    return result;
+})();
 
-function resolveAccountConversationNodes(
-    account: DeepReadonly<FsDbAccount>,
-): ConversationEntry[] {
+function resolveAccountConversationNodes(account: DeepReadonly<FsDbAccount>): ConversationEntry[] {
     const buildEntry = ({pk, mailPk}: Pick<ConversationEntry, "pk" | "mailPk">): ConversationEntry => ({
         pk,
         id: pk,
@@ -82,13 +73,7 @@ function resolveAccountConversationNodes(
             // root entry is virtual one, so it doesn't have mail attached
             entriesMappedByPk.get(rootEntryPk) || buildEntry({pk: rootEntryPk}),
         );
-        entriesMappedByPk.set(
-            mailEntryPk,
-            {
-                ...buildEntry({pk: mailEntryPk, mailPk: mail.pk}),
-                previousPk: rootEntryPk,
-            },
-        );
+        entriesMappedByPk.set(mailEntryPk, {...buildEntry({pk: mailEntryPk, mailPk: mail.pk}), previousPk: rootEntryPk});
     }
 
     return [...entriesMappedByPk.values()];
@@ -97,12 +82,10 @@ function resolveAccountConversationNodes(
 export function buildFoldersAndRootNodePrototypes(
     account: DeepReadonly<FsDbAccount>,
     includingSpam: boolean,
-): {
-    folders: View.Folder[];
-    rootNodePrototypes: View.ConversationNode[];
-} {
+): {folders: View.Folder[]; rootNodePrototypes: View.ConversationNode[]} {
     const conversationEntries = resolveAccountConversationNodes(account);
     type nodeLookupType = (
+        // eslint-disable-next-line @typescript-eslint/no-duplicate-type-constituents
         pk: ConversationEntry["pk"] | Required<ConversationEntry>["previousPk"],
         node?: View.ConversationNode,
     ) => View.ConversationNode;
@@ -152,24 +135,12 @@ export function buildFoldersAndRootNodePrototypes(
         nodeLookup(conversationEntry.previousPk).children.push(conversationNode);
     }
 
-    return {
-        folders,
-        rootNodePrototypes,
-    };
+    return {folders, rootNodePrototypes};
 }
 
-export function fillFoldersAndReturnRootConversationNodes(
-    rootNodePrototypes: View.ConversationNode[],
-): View.RootConversationNode[] {
+export function fillFoldersAndReturnRootConversationNodes(rootNodePrototypes: View.ConversationNode[]): View.RootConversationNode[] {
     return rootNodePrototypes.map((rootNodePrototype) => {
-        const rootNode: View.RootConversationNode = {
-            ...rootNodePrototype,
-            summary: {
-                size: 0,
-                unread: 0,
-                maxDate: 0,
-            },
-        };
+        const rootNode: View.RootConversationNode = {...rootNodePrototype, summary: {size: 0, unread: 0, maxDate: 0}};
         const rootNodeFolders = new Set<View.Folder>();
 
         walkConversationNodesTree([rootNode], ({node}) => {
@@ -202,10 +173,7 @@ export function fillFoldersAndReturnRootConversationNodes(
     });
 }
 
-function buildFoldersView(
-    account: DeepReadonly<FsDbAccount>,
-    includingSpam: boolean,
-): View.Folder[] {
+function buildFoldersView(account: DeepReadonly<FsDbAccount>, includingSpam: boolean): View.Folder[] {
     const {folders, rootNodePrototypes} = buildFoldersAndRootNodePrototypes(account, includingSpam);
 
     fillFoldersAndReturnRootConversationNodes(rootNodePrototypes);
@@ -222,7 +190,5 @@ export function prepareFoldersView(
     account: DeepReadonly<FsDbAccount>,
     includingSpam: boolean,
 ): ReturnType<typeof splitAndFormatAndFillSummaryFolders> {
-    return splitAndFormatAndFillSummaryFolders(
-        buildFoldersView(account, includingSpam),
-    );
+    return splitAndFormatAndFillSummaryFolders(buildFoldersView(account, includingSpam));
 }

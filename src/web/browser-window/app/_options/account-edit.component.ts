@@ -1,7 +1,7 @@
 import {AbstractControl, FormControl, FormGroup, Validators} from "@angular/forms";
 import {ActivatedRoute} from "@angular/router";
 import {combineLatest, merge, Observable, of, Subscription} from "rxjs";
-import {Component, ElementRef, Inject, Input} from "@angular/core";
+import {Component, ElementRef, inject, Input} from "@angular/core";
 import {concatMap, distinctUntilChanged, map, mergeMap, startWith, switchMap} from "rxjs/operators";
 import type {OnDestroy, OnInit} from "@angular/core";
 import {select, Store} from "@ngrx/store";
@@ -19,17 +19,25 @@ import {validateExternalContentProxyUrlPattern} from "src/shared/util/url";
 import {validateLoginDelaySecondsRange} from "src/shared/util";
 
 @Component({
+    standalone: false,
     selector: "electron-mail-account-edit",
     templateUrl: "./account-edit.component.html",
     styleUrls: ["./account-edit.component.scss"],
     preserveWhitespaces: true,
 })
 export class AccountEditComponent implements OnInit, OnDestroy {
-    @Input()
+    readonly PACKAGE_GITHUB_PROJECT_URL = inject(PACKAGE_GITHUB_PROJECT_URL_TOKEN);
+    private readonly store = inject<Store<State>>(Store);
+    private readonly activatedRoute = inject(ActivatedRoute);
+    private readonly elementRef = inject(ElementRef);
+
+    @Input({required: true})
     accountIndex = 0;
     readonly userDataDir = __METADATA__.electronLocations.userDataDir;
     entryUrlItems = [...PROTON_API_ENTRY_RECORDS];
-    controls: Record<keyof Pick<AccountConfig,
+    controls: Record<
+        | keyof Pick<
+            AccountConfig,
             | "customNotification"
             | "customNotificationCode"
             | "notificationShellExec"
@@ -42,23 +50,26 @@ export class AccountEditComponent implements OnInit, OnDestroy {
             | "persistentSession"
             | "customUserAgent"
             | "entryUrl"
-            | "blockNonEntryUrlBasedRequests"
+            | "blockNonEntryUrlBasedRequests2"
             | "externalContentProxyUrlPattern"
             | "enableExternalContentProxy"
             | "loginDelayUntilSelected"
-            | "loginDelaySecondsRange">
+            | "loginDelaySecondsRange"
+            | "entryProtonApp"
+        >
         | keyof Pick<Required<Required<AccountConfig>["proxy"]>, "proxyRules" | "proxyBypassRules">
         | keyof AccountConfig["credentials"],
-        AbstractControl> = {
+        AbstractControl
+    > = {
         customNotification: new FormControl(false),
         customNotificationCode: new FormControl(null),
         notificationShellExec: new FormControl(false),
         notificationShellExecCode: new FormControl(null),
         customCSS: new FormControl(null),
-        blockNonEntryUrlBasedRequests: new FormControl(null),
+        blockNonEntryUrlBasedRequests2: new FormControl(true),
         externalContentProxyUrlPattern: new FormControl(
             null,
-            (): null | { errorMsg: string } => {
+            (): null | {errorMsg: string} => {
                 if (!this.controls) {
                     return null;
                 }
@@ -101,7 +112,7 @@ export class AccountEditComponent implements OnInit, OnDestroy {
         loginDelayUntilSelected: new FormControl(null),
         loginDelaySecondsRange: new FormControl(
             null,
-            (): null | { errorMsg: string } => {
+            (): null | {errorMsg: string} => {
                 if (!this.controls) {
                     return null;
                 }
@@ -117,6 +128,10 @@ export class AccountEditComponent implements OnInit, OnDestroy {
                 return null;
             },
         ),
+        entryProtonApp: new FormControl(
+            null,
+            Validators.required, // eslint-disable-line @typescript-eslint/unbound-method
+        ),
     };
     form = new FormGroup(this.controls);
     account?: AccountConfig;
@@ -127,16 +142,16 @@ export class AccountEditComponent implements OnInit, OnDestroy {
     customNotificationCodeEditable$: Observable<boolean>;
     notificationShellExecCodeEditable$: Observable<boolean>;
 
+    readonly entryProtonApps = [
+        {value: "proton-mail", title: "Mail"},
+        {value: "proton-calendar", title: "Calendar"},
+        {value: "proton-drive", title: "Drive"},
+    ] as const;
+
     private readonly logger = getWebLogger(__filename, nameof(AccountEditComponent));
     private readonly subscription = new Subscription();
 
-    constructor(
-        @Inject(PACKAGE_GITHUB_PROJECT_URL_TOKEN)
-        public readonly PACKAGE_GITHUB_PROJECT_URL: string,
-        private readonly store: Store<State>,
-        private readonly activatedRoute: ActivatedRoute,
-        private readonly elementRef: ElementRef,
-    ) {
+    constructor() {
         this.account$ = merge(this.activatedRoute.params, this.activatedRoute.queryParams).pipe(
             mergeMap(({login}) => login ? [String(login)] : []),
             concatMap((login) => this.store.select(OptionsSelectors.SETTINGS.pickAccount({login}))),
@@ -157,18 +172,22 @@ export class AccountEditComponent implements OnInit, OnDestroy {
             this.controls.database.valueChanges,
         ).pipe(
             startWith(null), // initial logic triggering (once)
-            switchMap(() => of(
-                Boolean(this.controls.customNotification.value) && Boolean(this.controls.database.value)
-            )),
+            switchMap(() =>
+                of(
+                    Boolean(this.controls.customNotification.value) && Boolean(this.controls.database.value),
+                )
+            ),
         );
         this.notificationShellExecCodeEditable$ = merge(
             this.controls.notificationShellExec.valueChanges,
             this.controls.database.valueChanges,
         ).pipe(
             startWith(null), // initial logic triggering (once)
-            switchMap(() => of(
-                Boolean(this.controls.notificationShellExec.value) && Boolean(this.controls.database.value)
-            )),
+            switchMap(() =>
+                of(
+                    Boolean(this.controls.notificationShellExec.value) && Boolean(this.controls.database.value),
+                )
+            ),
         );
     }
 
@@ -196,7 +215,7 @@ export class AccountEditComponent implements OnInit, OnDestroy {
                     map(({login}) => Boolean(login)),
                 ),
             ]).pipe(
-                startWith([false, false]),   // initial logic triggering (once),
+                startWith([false, false]), // initial logic triggering (once),
             ).subscribe(([database, login]) => {
                 const methodName = database && login ? "enable" : "disable";
                 this.controls.customNotification[methodName]();
@@ -215,22 +234,25 @@ export class AccountEditComponent implements OnInit, OnDestroy {
                     removeControl(controlName);
                 }
 
-                for (const prop of [
-                    "customNotification",
-                    "customNotificationCode",
-                    "notificationShellExec",
-                    "notificationShellExecCode",
-                    "customCSS",
-                    "title",
-                    "database",
-                    "localStoreViewByDefault",
-                    "persistentSession",
-                    "customUserAgent",
-                    "entryUrl",
-                    "blockNonEntryUrlBasedRequests",
-                    "externalContentProxyUrlPattern",
-                    "enableExternalContentProxy",
-                ] as const) {
+                for (
+                    const prop of [
+                        "customNotification",
+                        "customNotificationCode",
+                        "notificationShellExec",
+                        "notificationShellExecCode",
+                        "customCSS",
+                        "title",
+                        "database",
+                        "localStoreViewByDefault",
+                        "persistentSession",
+                        "customUserAgent",
+                        "entryUrl",
+                        "blockNonEntryUrlBasedRequests2",
+                        "externalContentProxyUrlPattern",
+                        "enableExternalContentProxy",
+                        "entryProtonApp",
+                    ] as const
+                ) {
                     controls[prop].patchValue(account[prop]);
                 }
 
@@ -274,22 +296,20 @@ export class AccountEditComponent implements OnInit, OnDestroy {
         const proxy: AccountConfig["proxy"] = {
             proxyRules: ( // eslint-disable-line @typescript-eslint/no-unsafe-assignment
                 controls.proxyRules.value
-                &&
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-                controls.proxyRules.value.trim()
+                && controls.proxyRules.value.trim()
             ),
             proxyBypassRules: ( // eslint-disable-line @typescript-eslint/no-unsafe-assignment
                 controls.proxyBypassRules.value
-                &&
                 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-call
-                controls.proxyBypassRules.value.trim() // eslint-disable-line @typescript-eslint/no-unsafe-call
+                && controls.proxyBypassRules.value.trim() // eslint-disable-line @typescript-eslint/no-unsafe-call
             ),
         };
         /* eslint-disable @typescript-eslint/no-unsafe-assignment */
         const patch: Readonly<AccountConfigCreateUpdatePatch> = {
             login: account
-                ? account.login :
-                controls.login.value,
+                ? account.login
+                : controls.login.value,
             title: controls.title.value,
             customNotification: Boolean(controls.customNotification.value),
             customNotificationCode: controls.customNotificationCode.value,
@@ -297,7 +317,7 @@ export class AccountEditComponent implements OnInit, OnDestroy {
             notificationShellExecCode: controls.notificationShellExecCode.value,
             customCSS: controls.customCSS.value,
             entryUrl: controls.entryUrl.value,
-            blockNonEntryUrlBasedRequests: Boolean(controls.blockNonEntryUrlBasedRequests.value),
+            blockNonEntryUrlBasedRequests2: Boolean(controls.blockNonEntryUrlBasedRequests2.value),
             externalContentProxyUrlPattern: controls.externalContentProxyUrlPattern.value,
             enableExternalContentProxy: Boolean(controls.enableExternalContentProxy.value),
             database: Boolean(controls.database.value),
@@ -321,6 +341,7 @@ export class AccountEditComponent implements OnInit, OnDestroy {
                 }
                 return validated;
             })(),
+            entryProtonApp: controls.entryProtonApp.value,
         };
         /* eslint-enable @typescript-eslint/no-unsafe-assignment */
 
@@ -349,11 +370,11 @@ export class AccountEditComponent implements OnInit, OnDestroy {
         this.store.dispatch(NAVIGATION_ACTIONS.OpenSettingsFolder());
     }
 
-    customNotificationCodeChange({codeEditorContent}: { codeEditorContent?: string }): void {
+    customNotificationCodeChange({codeEditorContent}: {codeEditorContent?: string}): void {
         this.controls.customNotificationCode.patchValue(codeEditorContent);
     }
 
-    notificationShellExecCodeChange({codeEditorContent}: { codeEditorContent?: string }): void {
+    notificationShellExecCodeChange({codeEditorContent}: {codeEditorContent?: string}): void {
         this.controls.notificationShellExecCode.patchValue(codeEditorContent);
     }
 

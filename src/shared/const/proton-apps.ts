@@ -1,21 +1,29 @@
+import {
+    WEBVIEW_PRIMARY_INTERNALS_APP_TYPES, WEBVIEW_PRIMARY_INTERNALS_KEYS,
+} from "src/electron-preload/webview/primary/common/provider-api/const";
+
 export const PROVIDER_APP_NAMES = [
-    "proton-mail",
+    WEBVIEW_PRIMARY_INTERNALS_APP_TYPES[0],
     "proton-account",
-    "proton-calendar",
-    "proton-drive",
+    WEBVIEW_PRIMARY_INTERNALS_APP_TYPES[1],
+    WEBVIEW_PRIMARY_INTERNALS_APP_TYPES[2],
     "proton-vpn-settings",
 ] as const;
 
 export const PROVIDER_REPO_STANDARD_SETUP_WEBPACK_INDEX_ENTRY_ITEMS = [
     // immediate
-    "../../packages/components/containers/app/StandardSetup.tsx",
+    "../../packages/components/containers/app/StandardPrivateApp.tsx",
     // lazy/dynamic
-    // triggered via "../../packages/components/containers/app/StandardSetup.tsx":
-    "../../packages/components/hooks/useApi.ts",
+    // triggered via "../../packages/components/containers/app/StandardPrivateApp.tsx":
+    "../../packages/app-context/useApi.ts",
     "../../packages/components/hooks/useAuthentication.ts",
-    "../../packages/components/hooks/useCache.ts",
+    "../../packages/app-context/useCache.ts",
     "../../node_modules/react-router/esm/react-router.js",
 ] as const;
+
+// The WebClients's tag/commits for v5.3.11 release have been selected by the following criteria:
+//   - close by date to used in v5.3.10 release
+//   - allowing to apply original v5.3.10 patches
 
 // using "<app-type>-api"-like subdomain as discussed in https://github.com/ProtonMail/WebClients/issues/276
 export const PROVIDER_REPO_MAP = {
@@ -23,25 +31,25 @@ export const PROVIDER_REPO_MAP = {
         basePath: "",
         apiSubdomain: "mail-api",
         repoRelativeDistDir: "./dist",
-        tag: "proton-mail@5.0.6.9",
+        tag: "374e831151db77263c14ebbed05c85e8b78a1936", // Sep 10
         protonPack: {
             webpackIndexEntryItems: [
                 // immediate
                 "../../packages/shared/lib/api/contacts.ts",
-                "../../packages/shared/lib/api/conversations.ts",
                 "../../packages/shared/lib/api/events.ts",
                 "../../packages/shared/lib/api/labels.ts",
                 "../../packages/shared/lib/api/messages.ts",
-                "../../packages/shared/lib/constants.ts",
-                "../../packages/shared/lib/models/mailSettingsModel.js",
-                "./src/app/containers/PageContainer.tsx",
+                "../../packages/shared/lib/mail/mailSettings.ts",
+                WEBVIEW_PRIMARY_INTERNALS_KEYS["proton-mail"].key,
                 "./src/app/helpers/mailboxUrl.ts",
                 "./src/app/helpers/message/messageDecrypt.ts",
                 // lazy/dynamic
-                // triggered via "./src/app/containers/PageContainer.tsx":
-                "../../packages/components/hooks/useGetEncryptionPreferences.ts",
+                // triggered via "./src/app/components/layout/PrivateLayout.tsx":
+                "../../packages/components/hooks/useGetVerificationPreferences.ts",
+                "../../packages/mail/store/mailSettings/hooks.ts",
                 "./src/app/helpers/attachment/attachmentLoader.ts",
                 "./src/app/hooks/message/useGetMessageKeys.ts",
+                "./src/app/hooks/contact/useContacts.ts",
                 ...PROVIDER_REPO_STANDARD_SETUP_WEBPACK_INDEX_ENTRY_ITEMS,
             ],
         },
@@ -50,18 +58,18 @@ export const PROVIDER_REPO_MAP = {
         basePath: "account",
         apiSubdomain: "account-api",
         repoRelativeDistDir: "./dist",
-        tag: "proton-account@5.0.6.0",
-        protonPack: {}
+        tag: "2d1faed36a92d534456868e546b89960ce387af8", // Sep 21
+        protonPack: {},
     },
     [PROVIDER_APP_NAMES[2]]: {
         basePath: "calendar",
         apiSubdomain: "calendar-api",
         repoRelativeDistDir: "./dist",
-        tag: "proton-calendar@5.0.4.1",
+        tag: "374e831151db77263c14ebbed05c85e8b78a1936", // Sep 10
         protonPack: {
             webpackIndexEntryItems: [
                 // immediate
-                "./src/app/content/PrivateApp.tsx",
+                WEBVIEW_PRIMARY_INTERNALS_KEYS["proton-calendar"].key,
                 ...PROVIDER_REPO_STANDARD_SETUP_WEBPACK_INDEX_ENTRY_ITEMS,
             ],
         },
@@ -70,19 +78,22 @@ export const PROVIDER_REPO_MAP = {
         basePath: "drive",
         apiSubdomain: "drive-api",
         repoRelativeDistDir: "./dist",
-        tag: "proton-drive@5.0.4.6",
-        protonPack: {},
+        tag: "400a7bb82c31caaf000d9eb348c40f1c57afc4b9", // Sep 14
+        protonPack: {
+            webpackIndexEntryItems: [
+                // immediate
+                WEBVIEW_PRIMARY_INTERNALS_KEYS["proton-drive"].key,
+                ...PROVIDER_REPO_STANDARD_SETUP_WEBPACK_INDEX_ENTRY_ITEMS,
+            ],
+        },
     },
     [PROVIDER_APP_NAMES[4]]: {
         basePath: "account/vpn",
         apiSubdomain: "account-api",
         repoRelativeDistDir: "./dist",
-        tag: "proton-vpn-settings@5.0.5.0",
+        tag: "2d1faed36a92d534456868e546b89960ce387af8", // Sep 21
         protonPack: {},
     },
 } as const;
 
-export const PROTON_SHARED_MESSAGE_INTERFACE = {
-    projectRelativeFile: "./lib/interfaces/mail/Message.ts",
-    url: "",
-} as const;
+export const PROTON_SHARED_MESSAGE_INTERFACE = {projectRelativeFile: "./lib/interfaces/mail/Message.ts", url: ""} as const;

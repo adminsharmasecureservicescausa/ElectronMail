@@ -1,5 +1,5 @@
 import {BehaviorSubject, Subscription} from "rxjs";
-import {Component, ElementRef, HostListener, Input} from "@angular/core";
+import {ChangeDetectorRef, Component, ElementRef, HostListener, inject, Input, NgZone} from "@angular/core";
 import {filter, first, map} from "rxjs/operators";
 import type {OnDestroy, OnInit} from "@angular/core";
 import {select, Store} from "@ngrx/store";
@@ -12,14 +12,14 @@ import {State} from "src/web/browser-window/app/store/reducers/accounts";
 import {WebAccount} from "src/web/browser-window/app/model";
 
 interface ComponentState {
-    account: WebAccount
-    selected: boolean
-    stored: boolean
-    title: string
-    contextMenuOpen: boolean
+    account: WebAccount;
+    selected: boolean;
+    stored: boolean;
+    title: string;
+    contextMenuOpen: boolean;
 }
 
-const initialComponentState: DeepReadonly<StrictOmit<ComponentState, "account">> = {
+const initialComponentState: DeepReadonly<Omit<ComponentState, "account">> = {
     // account: null,
     selected: false,
     stored: false,
@@ -28,12 +28,18 @@ const initialComponentState: DeepReadonly<StrictOmit<ComponentState, "account">>
 };
 
 @Component({
+    standalone: false,
     selector: "electron-mail-account-title",
     templateUrl: "./account-title.component.html",
     styleUrls: ["./account-title.component.scss"],
 })
 export class AccountTitleComponent implements OnInit, OnDestroy {
-    @Input()
+    private readonly ngZone = inject(NgZone);
+    private readonly cdRef = inject(ChangeDetectorRef);
+    private readonly store = inject<Store<State>>(Store);
+    private readonly elementRef = inject(ElementRef);
+
+    @Input({required: false})
     highlighting = true;
 
     private readonly stateSubject$ = new BehaviorSubject<ComponentState>({...initialComponentState} as ComponentState);
@@ -54,26 +60,18 @@ export class AccountTitleComponent implements OnInit, OnDestroy {
 
     private readonly subscription = new Subscription();
 
-    @Input()
+    @Input({required: true})
     set account(account: WebAccount) {
         this.patchState({
             account,
             stored: account.accountConfig.database,
             // TODO live attachments export: print export progress in a separate app notifications section, not inside the account button
-            title: (
-                (account.accountConfig.title || account.accountConfig.login)
-                +
-                account.dbExportProgress
+            title: (account.accountConfig.title || account.accountConfig.login)
+                + account.dbExportProgress
                     .map((item, idx, {length}) => ` (export${length > 1 ? ` ${idx + 1}` : ""}: ${item.progress}%)`)
-                    .join("")
-            ),
+                    .join(""),
         });
     }
-
-    constructor(
-        private readonly store: Store<State>,
-        private readonly elementRef: ElementRef,
-    ) {}
 
     ngOnInit(): void {
         if (this.highlighting) {
@@ -89,7 +87,7 @@ export class AccountTitleComponent implements OnInit, OnDestroy {
             ((): Unsubscribable => {
                 const target = document.body;
                 const args = ["click", ({target: eventTarget}: MouseEvent) => {
-                    const traversing: { el: Node | null, depthLimit: number } = {el: eventTarget as Node, depthLimit: 10};
+                    const traversing: {el: Node | null; depthLimit: number} = {el: eventTarget as Node, depthLimit: 10};
                     const {nativeElement} = this.elementRef; // eslint-disable-line @typescript-eslint/no-unsafe-assignment
                     while (traversing.el && traversing.depthLimit) {
                         if (traversing.el === nativeElement) return;
@@ -148,6 +146,9 @@ export class AccountTitleComponent implements OnInit, OnDestroy {
     }
 
     private patchState(patch: Partial<ComponentState>): void {
-        this.stateSubject$.next({...this.stateSubject$.value, ...patch});
+        this.ngZone.run(() => {
+            this.stateSubject$.next({...this.stateSubject$.value, ...patch});
+        });
+        this.cdRef.markForCheck(); // then try this.cdr.detectChanges() too
     }
 }

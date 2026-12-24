@@ -1,4 +1,4 @@
-import _logger, {ElectronLog} from "electron-log";
+import _logger, {LogFunctions} from "electron-log";
 import asap from "asap-es";
 import {BASE64_ENCODING, KEY_BYTES_32} from "fs-json-store-encryption-adapter/lib/private/constants";
 import {EncryptionAdapter, KeyBasedPreset} from "fs-json-store-encryption-adapter";
@@ -21,18 +21,14 @@ import {verifyUrlOriginValue} from "src/shared/util/url";
 export class SessionStorage {
     private entity: SessionStorageModel = emptySessionStorageEntity();
 
-    private readonly logger: ElectronLog;
+    private readonly logger: LogFunctions;
 
     private readonly saveToFileQueue = new asap();
 
     constructor(
-        public readonly options: Readonly<{
-            file: string;
-            encryption: Readonly<{
-                keyResolver: () => Promise<string>;
-                presetResolver: () => Promise<KeyBasedPreset>;
-            }>;
-        }>,
+        public readonly options: Readonly<
+            {file: string; encryption: Readonly<{keyResolver: () => Promise<string>; presetResolver: () => Promise<KeyBasedPreset>}>}
+        >,
         public readonly fileFs: FsJsonStore.Model.StoreFs = FsJsonStore.Fs.Fs.fs,
     ) {
         this.logger = curryFunctionMembers(_logger, `${__filename}: ${path.basename(this.options.file)}`);
@@ -58,24 +54,24 @@ export class SessionStorage {
     }
 
     async saveSession(
-        {login, apiEndpointOrigin, session}: LoginFieldContainer & ApiEndpointOriginFieldContainer & { session: AccountPersistentSession },
+        {login, apiEndpointOrigin, session}: LoginFieldContainer & ApiEndpointOriginFieldContainer & {session: AccountPersistentSession},
     ): Promise<void> {
         this.logger.info(nameof(SessionStorage.prototype.saveSession)); // eslint-disable-line @typescript-eslint/unbound-method
-        (this.entity.instance[login] ??= {})[verifyUrlOriginValue(apiEndpointOrigin)] = session;
+        this.entity.instance[login] ??= {};
+        this.entity.instance[login][verifyUrlOriginValue(apiEndpointOrigin)] = session;
         await this.saveToFile();
     }
 
     async saveSessionStoragePatch(
-        {login, apiEndpointOrigin, __cookieStore__}: LoginFieldContainer & ApiEndpointOriginFieldContainer & { __cookieStore__: string },
+        {login, apiEndpointOrigin, __cookieStore__}: LoginFieldContainer & ApiEndpointOriginFieldContainer & {__cookieStore__: string},
     ): Promise<void> {
         this.logger.info(nameof(SessionStorage.prototype.saveSessionStoragePatch)); // eslint-disable-line @typescript-eslint/unbound-method
-        (this.entity.sessionStoragePatchInstance[login] ??= {})[verifyUrlOriginValue(apiEndpointOrigin)] = {__cookieStore__};
+        this.entity.sessionStoragePatchInstance[login] ??= {};
+        this.entity.sessionStoragePatchInstance[login][verifyUrlOriginValue(apiEndpointOrigin)] = {__cookieStore__};
         await this.saveToFile();
     }
 
-    async clearSession(
-        {login, apiEndpointOrigin}: LoginFieldContainer & ApiEndpointOriginFieldContainer,
-    ): Promise<boolean> {
+    async clearSession({login, apiEndpointOrigin}: LoginFieldContainer & ApiEndpointOriginFieldContainer): Promise<boolean> {
         this.logger.info(nameof(SessionStorage.prototype.clearSession)); // eslint-disable-line @typescript-eslint/unbound-method
         const bundle = this.entity.instance[login];
         if (bundle && (apiEndpointOrigin in bundle)) {
@@ -86,9 +82,7 @@ export class SessionStorage {
         return false;
     }
 
-    async load(
-        actualLogins: ReadonlyArray<AccountConfig["login"]>,
-    ): Promise<void> {
+    async load(actualLogins: ReadonlyArray<AccountConfig["login"]>): Promise<void> {
         this.logger.info(nameof(SessionStorage.prototype.load)); // eslint-disable-line @typescript-eslint/unbound-method
         const store = await this.resolveStore();
         this.entity = await store.read() ?? emptySessionStorageEntity();
@@ -106,9 +100,7 @@ export class SessionStorage {
         return new FsJsonStore.Store<FsDb>({file: this.options.file}).readable();
     }
 
-    private removeNonExistingLogins(
-        actualLogins: ReadonlyArray<AccountConfig["login"]>,
-    ): boolean {
+    private removeNonExistingLogins(actualLogins: ReadonlyArray<AccountConfig["login"]>): boolean {
         // eslint-disable-next-line @typescript-eslint/unbound-method
         this.logger.info(nameof(SessionStorage.prototype.removeNonExistingLogins));
         const loginsToRemove = Object.keys(this.entity.instance).filter((savedLogin) => !actualLogins.includes(savedLogin));
@@ -123,7 +115,7 @@ export class SessionStorage {
         await this.saveToFileQueue.q(async () => {
             const store = await this.resolveStore();
             const {entity} = this;
-            const dataToSave: StrictOmit<typeof entity, "dataSaltBase64"> & Required<Pick<typeof entity, "dataSaltBase64">> = {
+            const dataToSave: Omit<typeof entity, "dataSaltBase64"> & Required<Pick<typeof entity, "dataSaltBase64">> = {
                 ...entity,
                 version: SESSION_STORAGE_VERSION,
                 dataSaltBase64: generateDataSaltBase64(ONE_KB_BYTES * 5, ONE_KB_BYTES * 10),
@@ -140,10 +132,6 @@ export class SessionStorage {
             throw new Error(`Invalid encryption key length, expected: ${KEY_BYTES_32}, actual: ${key.length}`);
         }
 
-        return new FsJsonStore.Store({
-            file: this.options.file,
-            fs: this.fileFs,
-            adapter: new EncryptionAdapter({key, preset}),
-        });
+        return new FsJsonStore.Store({file: this.options.file, fs: this.fileFs, adapter: new EncryptionAdapter({key, preset})});
     }
 }

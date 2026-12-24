@@ -1,4 +1,4 @@
-import {Component} from "@angular/core";
+import {Component, inject} from "@angular/core";
 import {FormControl, FormGroup, Validators} from "@angular/forms";
 import {map} from "rxjs/operators";
 import {Observable} from "rxjs";
@@ -10,11 +10,14 @@ import {OptionsSelectors} from "src/web/browser-window/app/store/selectors";
 import {State} from "src/web/browser-window/app/store/reducers/options";
 
 @Component({
+    standalone: false,
     selector: "electron-mail-storage",
     templateUrl: "./storage.component.html",
     preserveWhitespaces: true,
 })
 export class StorageComponent {
+    private store = inject<Store<State>>(Store);
+
     password = new FormControl<string | null>(
         null,
         Validators.required, // eslint-disable-line @typescript-eslint/unbound-method
@@ -27,9 +30,11 @@ export class StorageComponent {
         Validators.required, // eslint-disable-line @typescript-eslint/unbound-method
         // TODO make "controls match" to be "common/util" validator
         () => { // eslint-disable-line @typescript-eslint/explicit-module-boundary-types
-            if (this.newPassword
+            if (
+                this.newPassword
                 && this.newPasswordConfirm
-                && this.newPassword.value !== this.newPasswordConfirm.value) {
+                && this.newPassword.value !== this.newPasswordConfirm.value
+            ) {
                 return {mismatch: true};
             }
 
@@ -58,7 +63,7 @@ export class StorageComponent {
     changingPassword$: Observable<boolean>;
     reEncryptingSettings$: Observable<boolean>;
 
-    constructor(private store: Store<State>) {
+    constructor() {
         this.changingPassword$ = this.store
             .select(OptionsSelectors.FEATURED.progress)
             .pipe(map((progress) => Boolean(progress.changingPassword)));

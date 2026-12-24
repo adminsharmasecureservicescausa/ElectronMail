@@ -1,125 +1,28 @@
 import {concatMap, delay, retryWhen} from "rxjs/operators";
 import {CookieJar} from "tough-cookie";
-import {from, Observable, of, ReplaySubject, throwError} from "rxjs";
+import {from, MonoTypeOperatorFunction, Observable, of, ReplaySubject, throwError} from "rxjs";
+import {omit} from "remeda";
 import WebStorageCookieStore from "tough-cookie-web-storage-store";
 
-import {asyncDelay, curryFunctionMembers, isDatabaseBootstrapped} from "src/shared/util";
+import {asyncDelay, curryFunctionMembers, getPlainErrorProps, isDatabaseBootstrapped} from "src/shared/util";
 import {DbPatch} from "src/shared/api/common";
+import {depersonalizeProtonApiUrl} from "src/shared/util/proton-url";
+import {fillInputValue, getLocationHref} from "src/shared/util/web";
 import {FsDbAccount} from "src/shared/model/database";
 import {IpcMainApiEndpoints} from "src/shared/api/main-process";
 import {LOCAL_WEBCLIENT_ORIGIN, ONE_MINUTE_MS, ONE_SECOND_MS} from "src/shared/const";
 import {Logger} from "src/shared/model/common";
-import {ProviderApi} from "src/electron-preload/webview/primary/provider-api/model";
+import {ProviderApi} from "src/electron-preload/webview/primary/mail/provider-api/model";
 import {RATE_LIMITED_METHOD_CALL_MESSAGE} from "src/electron-preload/webview/lib/const";
-import {resolveCachedConfig, resolveIpcMainApi} from "src/electron-preload/lib/util";
+import {resolveIpcMainApi} from "src/electron-preload/lib/util";
 import * as RestModel from "src/electron-preload/webview/lib/rest-model";
-
-export const resolveDomElements = async <E extends Element | null,
-    Q extends Readonly<Record<string, () => E>>,
-    K extends keyof Q,
-    R extends { [key in K]: Exclude<ReturnType<Q[key]>, null> }>(
-    query: Q,
-    logger: Logger,
-    opts: { timeoutMs?: number; iterationsLimit?: number } = {},
-): Promise<R> => {
-    const {timeouts: {domElementsResolving}} = await resolveCachedConfig(logger);
-
-    return new Promise((resolve, reject) => {
-        const OPTS = {
-            timeoutMs: (
-                opts.timeoutMs
-                ??
-                domElementsResolving
-                ??
-                ONE_SECOND_MS * 10
-            ),
-            iterationsLimit: opts.iterationsLimit || 0, // 0 - unlimited
-            delayMinMs: 300,
-        };
-
-        const startTime = Date.now();
-        const delayMs = OPTS.timeoutMs / 50;
-        const queryKeys = Object.keys(query) as K[];
-        const resolvedElements: Partial<R> = {};
-        let it = 0;
-
-        const scanElements: () => void = () => {
-            it++;
-
-            queryKeys.forEach((key) => {
-                if (key in resolvedElements) {
-                    return;
-                }
-                const queryFn = query[key];
-                if (typeof queryFn !== "function") {
-                    throw new Error("Failed to resolved query function");
-                }
-                const element = queryFn();
-                if (element) {
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any,  @typescript-eslint/no-unsafe-assignment
-                    resolvedElements[key] = element as any;
-                }
-            });
-
-            if (Object.keys(resolvedElements).length === queryKeys.length) {
-                return resolve(resolvedElements as R);
-            }
-
-            if (OPTS.iterationsLimit && (it >= OPTS.iterationsLimit)) {
-                return reject(
-                    new Error(
-                        `Failed to resolve some DOM elements from the list [${queryKeys.join(", ")}] having "${it}" iterations performed`,
-                    ),
-                );
-            }
-
-            if (Date.now() - startTime > OPTS.timeoutMs) {
-                return reject(new Error(
-                    `Failed to resolve some DOM elements from the list [${queryKeys.join(", ")}] within "${OPTS.timeoutMs}" milliseconds`,
-                ));
-            }
-
-            setTimeout(scanElements, Math.max(OPTS.delayMinMs, delayMs));
-        };
-
-        scanElements();
-    });
-};
-
-export function getLocationHref(): string {
-    return window.location.href;
-}
-
-export function fillInputValue(input: HTMLInputElement, value: string): void {
-    const setValue = (() => {
-        // eslint-disable-next-line @typescript-eslint/unbound-method
-        const valueSetter = Object.getOwnPropertyDescriptor(input, "value")?.set;
-        // eslint-disable-next-line @typescript-eslint/unbound-method
-        const prototypeValueSetter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
-
-        return prototypeValueSetter && valueSetter !== prototypeValueSetter
-            ? prototypeValueSetter
-            : valueSetter;
-    })();
-
-    if (!setValue) {
-        throw new Error("Form input control value setter resolving failed");
-    }
-
-    setValue.call(input, value);
-    input.dispatchEvent(new Event("input", {bubbles: true}));
-}
 
 export async function submitTotpToken(
     input: HTMLInputElement,
     button: HTMLElement,
     resolveToken: () => Promise<string>,
     _logger: Logger,
-    {
-        submitTimeoutMs = ONE_SECOND_MS * 8,
-        newTokenDelayMs = ONE_SECOND_MS * 2,
-        submittingDetection,
-    }: {
+    {submitTimeoutMs = ONE_SECOND_MS * 8, newTokenDelayMs = ONE_SECOND_MS * 2, submittingDetection}: {
         submitTimeoutMs?: number;
         newTokenDelayMs?: number;
         submittingDetection?: () => Promise<boolean>;
@@ -138,13 +41,10 @@ export async function submitTotpToken(
     const submit: () => Promise<void> = async () => {
         logger.verbose("submit - start");
 
-        const submitted: () => Promise<boolean> = (
-            submittingDetection
-            ||
-            ((urlBeforeSubmit = getLocationHref()) => {
+        const submitted: () => Promise<boolean> = submittingDetection
+            || ((urlBeforeSubmit = getLocationHref()) => {
                 return async () => getLocationHref() !== urlBeforeSubmit;
-            })()
-        );
+            })();
 
         fillInputValue(input, await resolveToken());
         logger.verbose("input filled");
@@ -156,9 +56,7 @@ export async function submitTotpToken(
 
         // TODO consider using unified submitting detection
         //      like for example testing that input/button elements no longer attached to DOM or visible
-        if (
-            !(await submitted())
-        ) {
+        if (!(await submitted())) {
             throw new Error(errorMessage);
         }
 
@@ -168,7 +66,7 @@ export async function submitTotpToken(
     try {
         await submit();
     } catch (error) {
-        const {message} = (Object(error) as { message?: unknown });
+        const {message} = Object(error) as {message?: unknown};
 
         if (message !== errorMessage) {
             throw error;
@@ -180,20 +78,19 @@ export async function submitTotpToken(
     }
 }
 
-// eslint-disable-next-line @typescript-eslint/explicit-function-return-type, @typescript-eslint/explicit-module-boundary-types
 export function buildDbPatchRetryPipeline<T>(
-    preprocessError: (rawError: unknown) => { error: Error; retriable: boolean; skippable: boolean },
+    preprocessError: (rawError: unknown) => {error: Error; retriable: boolean; skippable: boolean},
     metadata: DeepReadonly<FsDbAccount["metadata"]> | null,
     logger: Logger,
-    {retriesDelay = ONE_SECOND_MS * 5, retriesLimit = 3}: { retriesDelay?: number; retriesLimit?: number } = {},
-) {
+    {retriesDelay = ONE_SECOND_MS * 5, retriesLimit = 3}: {retriesDelay?: number; retriesLimit?: number} = {},
+): MonoTypeOperatorFunction<T> {
     const errorResult = (error: Error): ReturnType<typeof throwError> => {
         logger.error(nameof(buildDbPatchRetryPipeline), error);
         return throwError(error);
     };
 
-    return retryWhen<T>((errors) => errors.pipe(
-        concatMap((rawError, retryIndex) => {
+    return retryWhen<T>((errors) =>
+        errors.pipe(concatMap((rawError, retryIndex) => {
             const {error, retriable, skippable} = preprocessError(rawError);
 
             if (!isDatabaseBootstrapped(metadata)) {
@@ -212,35 +109,34 @@ export function buildDbPatchRetryPipeline<T>(
 
             if (retriable) {
                 logger.warn(nameof(buildDbPatchRetryPipeline), `Retrying call (attempt: "${retryIndex}")`);
-                return of(error).pipe(
-                    delay(retriesDelay),
-                );
+                return of(error).pipe(delay(retriesDelay));
             }
 
             return errorResult(error);
-        }),
-    ));
+        }))
+    );
 }
 
 export async function persistDatabasePatch(
     providerApi: ProviderApi,
     data: Parameters<IpcMainApiEndpoints["dbPatch"]>[0],
     logger: Logger,
-    bootstrapPhase?: "initial" | "intermediate" | "final",
 ): Promise<void> {
-    logger.info(`${nameof(persistDatabasePatch)}() start`, JSON.stringify({bootstrapPhase}));
+    logger.info(
+        `${nameof(persistDatabasePatch)}() start`,
+        JSON.stringify({
+            metadata: typeof data.metadata === "string"
+                ? data.metadata
+                : omit(data.metadata, ["latestEventId"]),
+        }),
+    );
 
     if (providerApi._throwErrorOnRateLimitedMethodCall) {
         delete providerApi._throwErrorOnRateLimitedMethodCall;
         throw new Error(nameof(providerApi._throwErrorOnRateLimitedMethodCall));
     }
 
-    await resolveIpcMainApi({timeoutMs: ONE_MINUTE_MS * 5, logger})("dbPatch")({
-        bootstrapPhase,
-        login: data.login,
-        metadata: data.metadata,
-        patch: data.patch,
-    });
+    await resolveIpcMainApi({timeoutMs: ONE_MINUTE_MS * 5, logger})("dbPatch")(data);
 
     logger.info(`${nameof(persistDatabasePatch)}() end`);
 }
@@ -263,13 +159,10 @@ export const fetchEvents = async (
     providerApi: ProviderApi,
     latestEventId: RestModel.Event["EventID"],
     _logger: Logger,
-): Promise<{ latestEventId: RestModel.Event["EventID"]; events: RestModel.Event[] } | "refresh"> => {
+): Promise<{latestEventId: RestModel.Event["EventID"]; events: RestModel.Event[]} | "refresh"> => {
     const logger = curryFunctionMembers(_logger, nameof(fetchEvents));
     const events: RestModel.Event[] = [];
-    const iterationState: NoExtraProps<{
-        latestEventId: RestModel.Event["EventID"];
-        sameNextIdCounter: number;
-    }> = {
+    const iterationState: NoExtraProps<{latestEventId: RestModel.Event["EventID"]; sameNextIdCounter: number}> = {
         latestEventId,
         sameNextIdCounter: 0,
     };
@@ -301,24 +194,19 @@ export const fetchEvents = async (
         // it's ok to break the iteration since we start from "latestEventId" next time syncing process gets triggered
         // another error handling approach is to iterate until "response.More" !== 1 but let's prefer "early break" for now
         if (iterationState.sameNextIdCounter > 2) {
-            logger.error(
-                `Events API indicates that there is a next event in the queue but responded with the same "next event id".`,
-            );
+            logger.error(`Events API indicates that there is a next event in the queue but responded with the same "next event id".`);
             break;
         }
-    } while (true); // eslint-disable-line no-constant-condition
+    } while (true);
 
     logger.info(`fetched ${events.length} missed events`);
 
-    return {
-        latestEventId: iterationState.latestEventId,
-        events,
-    };
+    return {latestEventId: iterationState.latestEventId, events};
 };
 
 type documentCookiesForCustomSchemeType = {
-    readonly enable: (logger: Logger) => void
-    readonly setNotification$: Observable<{ url: string, cookieString: string }>
+    readonly enable: (logger: Logger) => void;
+    readonly setNotification$: Observable<{url: string; cookieString: string}>;
 };
 
 // TODO electron: drop custom "document.cookies" logic required for pages loaded via custom scheme/protocol
@@ -326,16 +214,15 @@ type documentCookiesForCustomSchemeType = {
 //      https://github.com/ProtonMail/react-components/commit/0558e441583029f644d1a17b68743436a29d5db2#commitcomment-52005249
 export const documentCookiesForCustomScheme: documentCookiesForCustomSchemeType = (() => {
     // we don't need all the values but just to be able to send a signal, so "buffer = 1" should be enough
-    const setNotificationSubject$ = new ReplaySubject<{ url: string, cookieString: string }>(1);
+    const setNotificationSubject$ = new ReplaySubject<{url: string; cookieString: string}>(1);
     const result: documentCookiesForCustomSchemeType = {
         setNotification$: setNotificationSubject$.asObservable(),
         enable(logger) {
             logger.verbose(nameof(documentCookiesForCustomScheme), nameof(result.enable));
             const {document} = window;
             const getUrl = (): string => LOCAL_WEBCLIENT_ORIGIN;
-            const cookieJar = new CookieJar(
-                new WebStorageCookieStore(window.sessionStorage),
-            );
+            // "enforceSecureOriginOnStorage: false" added since https://github.com/salesforce/tough-cookie/releases/tag/v6.1.0
+            const cookieJar = new CookieJar(new WebStorageCookieStore(window.sessionStorage), {enforceSecureOriginOnStorage: false});
 
             Object.defineProperty(document, "cookie", {
                 enumerable: true,
@@ -343,9 +230,7 @@ export const documentCookiesForCustomScheme: documentCookiesForCustomSchemeType 
                 get(): typeof document.cookie {
                     const url = getUrl();
                     const cookies = cookieJar.getCookiesSync(url);
-                    return cookies
-                        .map((cookie) => cookie.cookieString())
-                        .join("; ");
+                    return cookies.map((cookie) => cookie.cookieString()).join("; ");
                 },
                 set(cookieString: typeof document.cookie) {
                     const url = getUrl();
@@ -360,4 +245,25 @@ export const documentCookiesForCustomScheme: documentCookiesForCustomSchemeType 
 
 export const isErrorOnRateLimitedMethodCall = (error: unknown): boolean => {
     return (Object(error) as {message?: string}).message === RATE_LIMITED_METHOD_CALL_MESSAGE;
+};
+
+export const attachUnhandledErrorHandler = (logger: Logger): void => {
+    window.addEventListener("error", (event) => {
+        const {message, filename, lineno, colno, error} = event; // eslint-disable-line @typescript-eslint/no-unsafe-assignment
+        if (BUILD_ENVIRONMENT === "development") {
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            console.log("window.error event:", {message, filename, lineno, colno, error}); // eslint-disable-line no-console
+            return;
+        }
+        // TODO figure the "ResizeObserver loop limit exceeded" error cause (raised by proton)
+        const logLevel = (String(filename).startsWith(`${LOCAL_WEBCLIENT_ORIGIN}/`)
+                && String(message).startsWith("ResizeObserver loop"))
+            ? "warn"
+            : "error";
+        logger[logLevel](
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+            {message, filename: depersonalizeProtonApiUrl(filename), lineno, colno, error: getPlainErrorProps(error)},
+        );
+        event.preventDefault();
+    });
 };

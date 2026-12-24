@@ -10,6 +10,7 @@ import {DbExportMailAttachmentItem} from "src/electron-main/api/endpoints-builde
 import {File, Mail, MailAddress} from "src/shared/model/database";
 import {PACKAGE_NAME} from "src/shared/const";
 import {parseProtonRestModel, readMailBody} from "src/shared/util/entity";
+import {ProtonAttachmentHeadersProp} from "src/shared/model/proton";
 
 const eol = "\r\n";
 
@@ -34,7 +35,7 @@ const fileExists = async (file: string): Promise<boolean> => {
     try {
         return (await fsAsync.stat(file)).isFile();
     } catch (error) {
-        if ((Object(error) as { code?: unknown }).code === "ENOENT") {
+        if ((Object(error) as {code?: unknown}).code === "ENOENT") {
             return false;
         }
         throw error;
@@ -62,73 +63,84 @@ const generateFileName: generateFileNameType = (() => {
             }
             return file;
         }
-        throw new Error(
-            `Failed to generate unique file name for email with "${mail.subject}" subject after ${generatingLimit} iterations`,
-        );
+        throw new Error(`Failed to generate unique file name for email with "${mail.subject}" subject after ${generatingLimit} iterations`);
     };
     return resultFn;
 })();
 
-const validateAttachmentsCount = ({downloaded, declared}: { downloaded?: number, declared: number }): void => {
+const validateAttachmentsCount = ({downloaded, declared}: {downloaded?: number; declared: number}): void => {
     if (typeof downloaded === "number" && downloaded !== declared) {
         throw new Error(`Invalid attachments content items array length (downloaded: ${downloaded}; declared: ${declared})`);
     }
 };
 
 const formatExportedAttachmentContent = (attachmentContent: DeepReadonly<DbExportMailAttachmentItem>): string => {
-    return Buffer
-        .from(
-            "data" in attachmentContent
-                ? attachmentContent.data
-                : deserializeError(attachmentContent.serializedError).message
-        )
-        .toString("base64");
+    return Buffer.from(
+        "data" in attachmentContent
+            ? attachmentContent.data
+            : deserializeError(attachmentContent.serializedError).message,
+    ).toString("base64");
+};
+
+const getHeaderValue = (headers: ProtonAttachmentHeadersProp["Headers"] | undefined, key: string): string | null => {
+    if (typeof headers === "undefined") return null;
+    const lowerCased = key.toLowerCase();
+    const foundKey = Object.keys(headers).find((k) => k.toLowerCase() === lowerCased);
+    return foundKey /* just type narrowing: */ && foundKey in headers ? headers[foundKey] ?? null : null;
 };
 
 const formatEmlAttachment = (
     attachments: readonly File[],
     boundaryString: string,
+    attachmentTypeFilter?: "not-inline" | "inline",
     attachmentsContent?: DeepReadonly<DbExportMailAttachmentItem[]>,
 ): string => {
     validateAttachmentsCount({downloaded: attachmentsContent?.length, declared: attachments.length});
 
-    return attachments.reduce(
-        (accumulator, {mimeType, name, id}, currentIndex) => {
-            const base64Name = `=?UTF-8?B?${Base64.encode(name)}?=`;
-            // TODO throw error of "attachment content" is falsy
-            const attachmentContent = attachmentsContent && attachmentsContent[currentIndex];
-            const contentDispositionType = (attachmentContent && attachmentContent.Headers["content-disposition"]) || "attachment";
-            const contentId = (attachmentContent && attachmentContent.Headers["content-id"]) || id;
+    // resolve it once here at the top level, not in the below "reduce" loop (small optimization)
+    const skipAttachmentFn: (attachmentTypeLowerCased?: string) => boolean = !attachmentTypeFilter
+        // not filtering attachments, keep all attachments
+        ? () => false
+        : attachmentTypeFilter === "inline"
+        // skip "non inline" attachments with "inline" filter
+        ? (attachmentTypeLowerCased) => attachmentTypeLowerCased !== attachmentTypeFilter
+        // skip "inline" attachments with "not-inline" filter
+        : (attachmentTypeLowerCased) => attachmentTypeLowerCased === "inline";
 
-            return accumulator + [
-                `--${boundaryString}`, eol,
-                `Content-Type: ${mimeType || "application/octet-stream"}; filename="${base64Name}"; name="${base64Name}"`, eol,
-                "Content-Transfer-Encoding: base64", eol,
-                `Content-Disposition: ${contentDispositionType}; filename=${base64Name}`, eol,
-                `Content-ID: ${contentId}`, eol,
-                eol,
-                (
-                    attachmentContent
-                        ? formatExportedAttachmentContent(attachmentContent)
-                        // TODO throw error of "attachment content" is falsy
-                        : ""
-                ) + eol,
-            ].join("");
-        },
-        "",
-    );
+    return attachments.reduce((previousValue, attachment, currentIndex) => {
+        const base64Name = `=?UTF-8?B?${Base64.encode(attachment.name)}?=`;
+        const content = attachmentsContent && attachmentsContent[currentIndex];
+        const contentId = getHeaderValue(content?.Headers, "content-id")?.replace(/^<|>$/g, "") ?? attachment.id;
+        const attachmentType = getHeaderValue(content?.Headers, "content-disposition")?.split(";")[0]?.trim() ?? "attachment";
+
+        return skipAttachmentFn(attachmentType.toLowerCase())
+            ? previousValue
+            : previousValue
+                + [
+                    `--${boundaryString}`,
+                    eol,
+                    `Content-Type: ${attachment.mimeType || "application/octet-stream"}; filename="${base64Name}"; name="${base64Name}"`,
+                    eol,
+                    "Content-Transfer-Encoding: base64",
+                    eol,
+                    `Content-Disposition: ${attachmentType}; filename="${base64Name}"`,
+                    eol,
+                    `Content-ID: <${contentId}>`,
+                    eol,
+                    eol,
+                    content ? formatExportedAttachmentContent(content) : "",
+                    eol,
+                ].join("");
+    }, "");
 };
 
-const formatAddresses = (prop: string, addresses: readonly MailAddress[]): ReadonlyArray<string> | string[] => {
+const formatAddresses = (prop: string, addresses: readonly MailAddress[]): ReadonlyArray<string> => {
     if (!addresses.length) {
         return emptyArray;
     }
-
     return [
         `${prop}: `,
-        addresses
-            .reduce((items: string[], {name, address}) => items.concat([name ? `"${name}" <${address}>` : address]), [])
-            .join(", "),
+        addresses.reduce((items: string[], {name, address}) => items.concat([name ? `"${name}" <${address}>` : address]), []).join(", "),
         eol,
     ];
 };
@@ -152,8 +164,10 @@ const formatEmlDate: (mail: Mail) => string = (() => {
 })();
 
 // TODO consider sanitizing "mail.body"
-const contentBuilders: Record<"eml" | "json",
-    (mail: DeepReadonly<Mail>, attachmentsContent?: DeepReadonly<DbExportMailAttachmentItem[]>) => string> = {
+const contentBuilders: Record<
+    "eml" | "json",
+    (mail: DeepReadonly<Mail>, attachmentsContent?: DeepReadonly<DbExportMailAttachmentItem[]>) => string
+> = {
     eml(mail, attachmentsContent) {
         const mixedBoundary = `=mixed-${new UUID(4).format()}@${PACKAGE_NAME}`;
         const relatedBoundary = `=related-${new UUID(4).format()}@${PACKAGE_NAME}`;
@@ -162,48 +176,74 @@ const contentBuilders: Record<"eml" | "json",
         const body = Base64.encode(
             mail.failedDownload
                 ? mail.failedDownload.errorMessage
-                : readMailBody(mail)
+                : readMailBody(mail),
         );
         const rawMail = parseProtonRestModel(mail);
         const lines = [
-            "MIME-Version: 1.0", eol,
+            "MIME-Version: 1.0",
+            eol,
             ...formatAddresses("From", [mail.sender]),
             ...formatAddresses("To", mail.toRecipients),
             ...formatAddresses("CC", mail.ccRecipients),
             ...formatAddresses("BCC", mail.bccRecipients),
-            `Subject: ${subject}`, eol,
-            `Date: ${formatEmlDate(mail)}`, eol,
-            `Message-Id: <${rawMail.ExternalID || mail.id}>`, eol,
+            `Subject: ${subject}`,
+            eol,
+            `Date: ${formatEmlDate(mail)}`,
+            eol,
+            `Message-Id: <${rawMail.ExternalID || mail.id}>`,
+            eol,
             ...[ /// mixed
-                `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`, eol,
+                `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
                 eol,
-                `--${mixedBoundary}`, eol,
+                eol,
+                `--${mixedBoundary}`,
+                eol,
                 ...[ // related
-                    `Content-Type: multipart/related; boundary="${relatedBoundary}"`, eol,
+                    `Content-Type: multipart/related; boundary="${relatedBoundary}"`,
                     eol,
-                    `--${relatedBoundary}`, eol,
+                    eol,
+                    `--${relatedBoundary}`,
+                    eol,
                     ...[ // alternative
-                        `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`, eol,
+                        `Content-Type: multipart/alternative; boundary="${alternativeBoundary}"`,
                         eol,
-                        `--${alternativeBoundary}`, eol,
-                        "Content-Type: text/html; charset=utf-8", eol,
-                        "Content-Transfer-Encoding: base64", eol,
                         eol,
-                        body, eol,
+                        `--${alternativeBoundary}`,
                         eol,
-                        `--${alternativeBoundary}--`, eol,
+                        "Content-Type: text/html; charset=utf-8",
+                        eol,
+                        "Content-Transfer-Encoding: base64",
+                        eol,
+                        eol,
+                        body,
+                        eol,
+                        eol,
+                        `--${alternativeBoundary}--`,
+                        eol,
                         eol,
                     ],
                     ...(
-                        // to prevent duplication if no attachment content set then we write stub attachments only once in "mixed" boundary
                         attachmentsContent
-                            // inline attachments ("related" boundary)
-                            ? formatEmlAttachment(mail.attachments, relatedBoundary, attachmentsContent)
+                            ? formatEmlAttachment(
+                                mail.attachments,
+                                relatedBoundary,
+                                // to prevent duplication if no attachment content set
+                                // then we write stub attachments only once in "mixed" boundary
+                                "inline",
+                                attachmentsContent,
+                            )
                             : []
                     ),
-                    `--${relatedBoundary}--`, eol,
+                    `--${relatedBoundary}--`,
+                    eol,
                 ],
-                ...formatEmlAttachment(mail.attachments, mixedBoundary, attachmentsContent), // attachments ("mixed" boundary)
+                ...formatEmlAttachment(
+                    mail.attachments,
+                    mixedBoundary,
+                    // if no attachment content set then all attachment file names get listed here - so we pass "undefined" for this case
+                    attachmentsContent ? "not-inline" : undefined,
+                    attachmentsContent,
+                ),
                 `--${mixedBoundary}--`,
             ],
             eol,
@@ -212,7 +252,6 @@ const contentBuilders: Record<"eml" | "json",
         // TODO export conversation thread headers: Message-ID, References
 
         return lines.join("");
-
     },
     json(mail, attachmentsContent) {
         validateAttachmentsCount({downloaded: attachmentsContent?.length, declared: mail.attachments.length});
@@ -228,10 +267,7 @@ const contentBuilders: Record<"eml" | "json",
                         if (typeof attachmentContent === "undefined") {
                             throw new Error(`Failed to resolve attachment content by ${index} index`);
                         }
-                        return {
-                            ...attachment,
-                            Content: formatExportedAttachmentContent(attachmentContent),
-                        };
+                        return {...attachment, Content: formatExportedAttachmentContent(attachmentContent)};
                     })
                     : rawMail.Attachments,
             },
@@ -242,13 +278,8 @@ const contentBuilders: Record<"eml" | "json",
 };
 
 export const writeFile = async (
-    options: DeepReadonly<{
-        mail: Mail,
-        fileType: "eml" | "json",
-        exportDir: string,
-        attachments?: DbExportMailAttachmentItem[]
-    }>
-): Promise<{ file: string }> => {
+    options: DeepReadonly<{mail: Mail; fileType: "eml" | "json"; exportDir: string; attachments?: DbExportMailAttachmentItem[]}>,
+): Promise<{file: string}> => {
     const file = await generateFileName(options.mail, options.exportDir, options.fileType);
     const content = contentBuilders[options.fileType](options.mail, options.attachments);
 

@@ -1,8 +1,8 @@
 import type {AfterViewInit, OnDestroy, OnInit} from "@angular/core";
 import {BehaviorSubject, combineLatest, EMPTY, Observable, Subject, Subscription} from "rxjs";
-import {ChangeDetectionStrategy, Component, ElementRef, Input, NgZone, QueryList, ViewChildren} from "@angular/core";
+import {ChangeDetectionStrategy, Component, ElementRef, inject, Input, NgZone, QueryList, ViewChildren} from "@angular/core";
 import {delay, distinctUntilChanged, filter, first, map, mergeMap, pairwise, withLatestFrom} from "rxjs/operators";
-import {equals} from "remeda";
+import {isDeepEqual} from "remeda";
 import {select} from "@ngrx/store";
 import UUID from "pure-uuid";
 
@@ -19,13 +19,17 @@ import {OptionsSelectors} from "src/web/browser-window/app/store/selectors";
 import {registerNativeThemeReaction} from "src/web/lib/native-theme";
 
 @Component({
+    standalone: false,
     selector: "electron-mail-db-view-mail-body",
     templateUrl: "./db-view-mail-body.component.html",
     styleUrls: ["./db-view-mail-body.component.scss"],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DbViewMailBodyComponent extends DbViewAbstractComponent implements OnInit, OnDestroy, AfterViewInit {
-    @Input()
+    private elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+    private zone = inject(NgZone);
+
+    @Input({required: false})
     selectedFolderData?: Instance["selectedFolderData"];
 
     selectedMailToggled$ = this.instance$.pipe(
@@ -33,12 +37,9 @@ export class DbViewMailBodyComponent extends DbViewAbstractComponent implements 
         mergeMap((value) => value ? [value] : EMPTY),
         distinctUntilChanged((prev, curr) => (
             prev.rootNode.entryPk === curr.rootNode.entryPk
-            &&
-            prev.conversationMail.pk === curr.conversationMail.pk
-            &&
-            prev.conversationMail.body === curr.conversationMail.body
-            &&
-            equals(prev.conversationMail.failedDownload, curr.conversationMail.failedDownload)
+            && prev.conversationMail.pk === curr.conversationMail.pk
+            && prev.conversationMail.body === curr.conversationMail.body
+            && isDeepEqual(prev.conversationMail.failedDownload, curr.conversationMail.failedDownload)
         )),
     );
 
@@ -67,8 +68,6 @@ export class DbViewMailBodyComponent extends DbViewAbstractComponent implements 
 
     private shouldUseDarkColors?: boolean;
 
-    private readonly subscription = new Subscription();
-
     private readonly bodyIframeEventHandler = (event: Event): void => {
         this.zone.run(() => {
             this.iframeBodyEventSubject$.next(event);
@@ -84,23 +83,16 @@ export class DbViewMailBodyComponent extends DbViewAbstractComponent implements 
 
     private readonly logger = getWebLogger(__filename, nameof(DbViewMailBodyComponent));
 
-    constructor(
-        private elementRef: ElementRef<HTMLElement>,
-        private zone: NgZone,
-    ) {
-        super();
-    }
-
     ngOnInit(): void {
         {
             this.elementRefClickSubscription = __ELECTRON_EXPOSURE__.registerDocumentClickEventListener(
                 this.elementRef.nativeElement,
                 this.logger,
             );
-            this.subscription.add({unsubscribe: this.elementRefClickSubscription.unsubscribe});
+            this.addSubscription({unsubscribe: this.elementRefClickSubscription.unsubscribe});
         }
 
-        this.subscription.add(
+        this.addSubscription(
             this.store
                 .pipe(select(OptionsSelectors.FEATURED.shouldUseDarkColors))
                 .subscribe((shouldUseDarkColors) => {
@@ -110,7 +102,7 @@ export class DbViewMailBodyComponent extends DbViewAbstractComponent implements 
     }
 
     ngAfterViewInit(): void {
-        this.subscription.add(
+        this.addSubscription(
             this.iframeBodyEventSubject$.pipe(
                 filter(({type}) => type === "click"),
                 map((event) => event as MouseEvent),
@@ -121,13 +113,13 @@ export class DbViewMailBodyComponent extends DbViewAbstractComponent implements 
             }),
         );
 
-        this.subscription.add(
+        this.addSubscription(
             this.selectedMailToggled$.subscribe((selectedMail) => {
                 this.renderBody(selectedMail.conversationMail);
             }),
         );
 
-        this.subscription.add(
+        this.addSubscription(
             combineLatest([
                 this.conversationCollapsed$.pipe(
                     distinctUntilChanged(),
@@ -143,8 +135,7 @@ export class DbViewMailBodyComponent extends DbViewAbstractComponent implements 
                 const selectedRef = this.dbViewMailElementRefs.find((ref) => {
                     return Boolean(
                         ref.nativeElement.offsetParent
-                        &&
-                        ref.nativeElement.classList.contains(DB_VIEW_MAIL_SELECTED_CLASS_NAME)
+                            && ref.nativeElement.classList.contains(DB_VIEW_MAIL_SELECTED_CLASS_NAME),
                     );
                 });
                 if (selectedRef) {
@@ -202,10 +193,8 @@ export class DbViewMailBodyComponent extends DbViewAbstractComponent implements 
 
     ngOnDestroy(): void {
         super.ngOnDestroy();
-        this.subscription.unsubscribe();
         this.iframeBodyEventSubject$.complete();
         this.releaseBodyIframe();
-
     }
 
     private renderBody(mail: Mail): void {

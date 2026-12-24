@@ -1,6 +1,0 @@
-{
-  "*.ts": [
-    "format-imports",
-    "pnpm run lint:ts:base:eslint --fix"
-  ]
-}

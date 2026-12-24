@@ -1,0 +1,260 @@
+diff --git a/package.json b/package.json
+index 1ebe6c6f35..13b34304ba 100644
+--- a/package.json
++++ b/package.json
+@@ -3,14 +3,10 @@
+     "private": true,
+     "license": "GPL-3.0",
+     "workspaces": [
+-        "applications/*",
+-        "applications/pass-desktop/native",
++        "applications/drive",
+         "packages/*",
+         "packages/wasm/*",
+         "packages/pass/docs/starlight",
+-        "tests",
+-        "tests/mail-renderer",
+-        "tests/packages/*",
+         "utilities/*",
+         "vendor/*/*"
+     ],
+--
+
+diff --git a/applications/drive/package.json b/applications/drive/package.json
+index ca4d272034..8996af4ba9 100644
+--- a/applications/drive/package.json
++++ b/applications/drive/package.json
+@@ -6,7 +6,6 @@
+     "author": "",
+     "scripts": {
+         "analyze": "yarn build:web --analyze",
+-        "build:web": "cross-env NODE_ENV=production TS_NODE_PROJECT=\"../../tsconfig.webpack.json\" proton-pack build --appMode=sso --handleSupportAndErrors --optimizeAssets --noLogicalScss",
+         "check-types": "tsc",
+         "i18n:extract:local": "yarn build:web && proton-i18n extract",
+         "i18n:extract:web": "proton-i18n extract",
+@@ -45,7 +44,6 @@
+         "@proton/pack": "workspace:^",
+         "@proton/payments": "workspace:^",
+         "@proton/polyfill": "workspace:^",
+-        "@proton/proton-foundation-search": "2.0.0-rc1",
+         "@proton/raw-images": "workspace:^",
+         "@proton/react-redux-store": "workspace:^",
+         "@proton/redux-shared-store": "workspace:^",
+--
+
+diff --git a/packages/drive/modules/flags/internal/useFlagsDriveFoundationSearch.ts b/packages/drive/modules/flags/internal/useFlagsDriveFoundationSearch.ts
+index 30244e7176..0621735420 100644
+--- a/packages/drive/modules/flags/internal/useFlagsDriveFoundationSearch.ts
++++ b/packages/drive/modules/flags/internal/useFlagsDriveFoundationSearch.ts
+@@ -1,5 +1,3 @@
+-import { useFlag } from '@proton/unleash/useFlag';
+-
+ export function useFlagsDriveFoundationSearch() {
+-    return useFlag('DriveWebSearchFoundation');
++    return false;
+ }
+--
+
+diff --git a/applications/drive/src/app/index.tsx b/applications/drive/src/app/index.tsx
+index 6cc3bfcc82..219d40458f 100644
+--- a/applications/drive/src/app/index.tsx
++++ b/applications/drive/src/app/index.tsx
+@@ -9,6 +9,8 @@ import '@proton/polyfill';
+ import App from './App';
+ import './style';
+
++window.sessionStorage.setItem("electron_mail:proton_app_name", "proton-drive");
++
+ initDriveWebVitalsReporting(false);
+ const container = document.querySelector('.app-root');
+ // Starting React 18 createRoot requires a non-null Element; the React docs recommend this pattern since .app-root is always present in the HTML template
+--
+
+diff --git a/applications/drive/src/.htaccess b/applications/drive/src/.htaccess
+index b0b25a5fae..11d4e4af0f 100644
+--- a/applications/drive/src/.htaccess
++++ b/applications/drive/src/.htaccess
+@@ -40,10 +40,12 @@ ErrorDocument 404 /assets/404.html
+ </Files>
+
+ # The download service worker gets chunk hash appended to the end of the filename
++# <electron-mail-mark>
+ <Files ~ "^downloadSW">
+   Header set Service-Worker-Allowed "/"
+   Header set Service-Worker "script"
+ </Files>
++# </electron-mail-mark>
+
+ <IfModule mod_deflate.c>
+   AddOutputFilter INCLUDES;DEFLATE svg
+
+diff --git a/applications/drive/src/app/modules/fileSaver/download.ts b/applications/drive/src/app/modules/fileSaver/download.ts
+index 54148fdd45..3208238f77 100644
+--- a/applications/drive/src/app/modules/fileSaver/download.ts
++++ b/applications/drive/src/app/modules/fileSaver/download.ts
+@@ -75,8 +75,8 @@ function serviceWorkerKeepAlive() {
+ export async function initDownloadSW() {
+     // wait Service Worker is registered
+     await navigator.serviceWorker.register(
+-        /* webpackChunkName: "downloadSW" */
+-        new URL('./downloadSW', import.meta.url),
++        /* webpackChunkName: "downloadSW" */ // electron-mail-mark
++        new URL('./downloadSW', import.meta.url), // electron-mail-mark
+         {
+             scope: `/${stripLeadingAndTrailingSlash(PUBLIC_PATH)}`,
+         }
+diff --git a/packages/drive-store/store/_downloads/fileSaver/download.ts b/packages/drive-store/store/_downloads/fileSaver/download.ts
+index 8fa1b3e64e..acc0b2ec4b 100644
+--- a/packages/drive-store/store/_downloads/fileSaver/download.ts
++++ b/packages/drive-store/store/_downloads/fileSaver/download.ts
+@@ -58,8 +58,8 @@ function serviceWorkerKeepAlive() {
+ export async function initDownloadSW() {
+     // wait Service Worker is registered
+     await navigator.serviceWorker.register(
+-        /* webpackChunkName: "downloadSW" */
+-        new URL('./downloadSW', import.meta.url),
++        /* webpackChunkName: "downloadSW" */ // electron-mail-mark
++        new URL('./downloadSW', import.meta.url), // electron-mail-mark
+         {
+             scope: `/${stripLeadingAndTrailingSlash(PUBLIC_PATH)}`,
+         }
+--
+
+diff --git a/applications/drive/src/app/legacy/store/_shares/shareUrl.ts b/applications/drive/src/app/legacy/store/_shares/shareUrl.ts
+index 2ec6be2a3b..dcad75b593 100644
+--- a/applications/drive/src/app/legacy/store/_shares/shareUrl.ts
++++ b/applications/drive/src/app/legacy/store/_shares/shareUrl.ts
+@@ -46,5 +46,9 @@ export const getSharedLink = (sharedURL?: {
+     const url = sharedURL.publicUrl
+         ? replaceLocalURL(sharedURL.publicUrl)
+         : getAppHref(`/urls/${sharedURL.token}`, APPS.PROTONDRIVE);
+-    return `${url}${generatedPassword !== '' ? `#${generatedPassword}` : ''}`;
++    const resultUrl = `${url}${generatedPassword !== '' ? `#${generatedPassword}` : ''}`;
++    return new URL(
++        new URL(resultUrl).href.substring(new URL(resultUrl).origin.length),
++        "https://drive.proton.me",
++    ).toString();
+ };
+ diff --git a/packages/drive-store/store/_shares/shareUrl.ts b/packages/drive-store/store/_shares/shareUrl.ts
+index 717f393fbe..5b432576aa 100644
+--- a/packages/drive-store/store/_shares/shareUrl.ts
++++ b/packages/drive-store/store/_shares/shareUrl.ts
+@@ -46,5 +46,9 @@ export const getSharedLink = (sharedURL?: {
+     const url = sharedURL.publicUrl
+         ? replaceLocalURL(sharedURL.publicUrl)
+         : getAppHref(`/urls/${sharedURL.token}`, APPS.PROTONDRIVE);
+-    return `${url}${generatedPassword !== '' ? `#${generatedPassword}` : ''}`;
++    const resultUrl = `${url}${generatedPassword !== '' ? `#${generatedPassword}` : ''}`;
++    return new URL(
++        new URL(resultUrl).href.substring(new URL(resultUrl).origin.length),
++        "https://drive.proton.me",
++    ).toString();
+ };
+
+diff --git a/applications/drive/src/app/modules/search/internal/mainThread/SearchModule.ts b/applications/drive/src/app/modules/search/internal/mainThread/SearchModule.ts
+index fae1558fad..894dc75063 100644
+--- a/applications/drive/src/app/modules/search/internal/mainThread/SearchModule.ts
++++ b/applications/drive/src/app/modules/search/internal/mainThread/SearchModule.ts
+@@ -272,62 +272,7 @@ export class SearchModule {
+     // TODO: Return a discriminated type instead of true/false to propagate the reason of uncomatibitly
+     // TODO: Add some UI to explain better why search is not enabled.
+     static async isEnvironmentCompatible(): Promise<boolean> {
+-        if (isMobile()) {
+-            recordEnvironmentIncompatibilityOnce('mobile');
+-            return false;
+-        }
+-
+-        // Old Safari (<17) has several issues.
+-        // One: it is throttling a lot. First tens of items are done fast but
+-        // after ~ 500 items it goes very slowly and after ~ 2500 items it
+-        // basically stops without any progress.
+-        // Second: in some cases even if indexing finishes, sometimes search
+-        // doesnt work. Probably index is not created correctly. Its just few
+-        // reported cases and we haven't found the issue yet.
+-        // Because of that, its better to not allow search on Safari at all
+-        // until we find some way around it.
+-        if (isSafari()) {
+-            const browser = getBrowser();
+-            if (!browser?.version || !new Version(browser.version).isGreaterThanOrEqual('17')) {
+-                recordEnvironmentIncompatibilityOnce('safari_too_old');
+-                return false;
+-            }
+-        }
+-
+-        // Chrome < 96 lacks the WebAssembly reference-types proposal (externref), which our
+-        // wasm-bindgen-built search engine requires - WebAssembly.instantiateStreaming() throws
+-        // every time on older builds.
+-        if (isChrome()) {
+-            const browser = getBrowser();
+-            if (!browser?.version || !new Version(browser.version).isGreaterThanOrEqual('96')) {
+-                recordEnvironmentIncompatibilityOnce('chrome_too_old');
+-                return false;
+-            }
+-        }
+-
+-        if (typeof SharedWorker === 'undefined') {
+-            recordEnvironmentIncompatibilityOnce('shared_worker_unsupported');
+-            return false;
+-        }
+-
+-        if (typeof indexedDB === 'undefined') {
+-            recordEnvironmentIncompatibilityOnce('indexed_db_unsupported');
+-            return false;
+-        }
+-
+-        if (!(await isIndexedDBReallyAvailable())) {
+-            recordEnvironmentIncompatibilityOnce('indexed_db_probe_failed');
+-            return false;
+-        }
+-
+-        // The search engine is a WASM module; without WebAssembly it can never build. Seen in the
+-        // wild from environments that strip the global (e.g. security software or a spoofed UA).
+-        if (typeof WebAssembly === 'undefined') {
+-            recordEnvironmentIncompatibilityOnce('webassembly_unsupported');
+-            return false;
+-        }
+-
+-        return true;
++        return false;
+     }
+
+     /** @internal Reset singleton state — only for use in tests. */
+--
+
+diff --git a/packages/drive/modules/thumbnails/encryptedThumbnailCache/internal/encryptedThumbnailCache.ts b/packages/drive/modules/thumbnails/encryptedThumbnailCache/internal/encryptedThumbnailCache.ts
+index 84697f23a4..5548d87926 100644
+--- a/packages/drive/modules/thumbnails/encryptedThumbnailCache/internal/encryptedThumbnailCache.ts
++++ b/packages/drive/modules/thumbnails/encryptedThumbnailCache/internal/encryptedThumbnailCache.ts
+@@ -44,14 +44,23 @@ export const initEncryptedThumbnailCache = ({ getUserKeys, userId }: InitParams)
+         return initPromise;
+     }
+
+-    // No IndexedDB (e.g. unsupported browser, private mode, locked-down webview):
+-    // leave the cache disabled silently. Real open/runtime failures are still
+-    // reported by the try/catch below.
+-    if (typeof indexedDB === 'undefined') {
+-        currentUserId = userId;
+-        ready = undefined;
+-        initPromise = Promise.resolve();
+-        return initPromise;
++    {
++        // No IndexedDB (e.g. unsupported browser, private mode, locked-down webview):
++        // leave the cache disabled silently. Real open/runtime failures are still
++        // reported by the try/catch below.
++        const dbAccessible = (() => {
++            try {
++                return typeof indexedDB !== 'undefined'
++            } catch {
++                return false
++            }
++        })();
++        if (!dbAccessible) {
++            currentUserId = userId;
++            ready = undefined;
++            initPromise = Promise.resolve();
++            return initPromise;
++        }
+     }
+
+     const previous = ready;
+--

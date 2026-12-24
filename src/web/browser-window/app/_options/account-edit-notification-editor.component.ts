@@ -1,8 +1,8 @@
-import {ChangeDetectionStrategy, Component, Inject, Injector, Input} from "@angular/core";
+import {ChangeDetectionStrategy, Component, Input} from "@angular/core";
 import {distinctUntilChanged, filter, mergeMap, switchMap, take, takeUntil, withLatestFrom} from "rxjs/operators";
 import {from, timer} from "rxjs";
 
-import {AbstractMonacoEditorComponent} from "src/web/browser-window/app/components/abstract-monaco-editor.component";
+import {AbstractMonacoEditorDirective} from "src/web/browser-window/app/components/abstract-monaco-editor.directive";
 import {ElectronService} from "src/web/browser-window/app/_core/electron.service";
 import {formatCodeLines} from "src/web/browser-window/app/store/util";
 import {ONE_SECOND_MS} from "src/shared/const";
@@ -10,6 +10,7 @@ import {SPACER_PX} from "src/web/constants";
 
 // TODO reference template/styles from external files (so can be shared with the class ancestor/successor)
 @Component({
+    standalone: false,
     selector: "electron-mail-account-edit-notification-editor",
     template: `
         <div class="progress mt-2" *ngIf="!editorInstance">
@@ -27,11 +28,11 @@ import {SPACER_PX} from "src/web/constants";
     `],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class AccountEditNotificationEditorComponent extends AbstractMonacoEditorComponent {
-    @Input()
+export class AccountEditNotificationEditorComponent extends AbstractMonacoEditorDirective {
+    @Input({required: true})
     editable = false;
 
-    @Input()
+    @Input({required: true})
     initialContent?: string;
 
     // TODO turn the hardcoded code samples library into the user-editable list of snippets
@@ -52,15 +53,15 @@ export class AccountEditNotificationEditorComponent extends AbstractMonacoEditor
         },
     ] as const).map(formatCodeLines);
 
-    constructor(@Inject(Injector) injector: Injector) {
-        super(injector, () => this.initialContent ?? (this.codeSnippets[0]?.value || ""));
+    constructor() {
+        super(() => this.initialContent ?? (this.codeSnippets[0]?.value || ""));
 
         this.editable$ = this
             .ngChangesObservable("editable")
             .pipe(distinctUntilChanged());
 
         {
-            const ipcMainClient = injector.get(ElectronService).ipcMainClient();
+            const ipcMainClient = this.injector.get(ElectronService).ipcMainClient();
             const login$ = this.ngChangesObservable("login");
             const bootstrapFetchCompletePing$ = timer(0, ONE_SECOND_MS).pipe(
                 switchMap(() => login$),
@@ -71,9 +72,11 @@ export class AccountEditNotificationEditorComponent extends AbstractMonacoEditor
             this.folders$ = bootstrapFetchCompletePing$
                 .pipe(
                     take(1),
-                    switchMap(([, login]) => from(
-                        ipcMainClient("dbGetAccountFoldersView")({login}),
-                    )),
+                    switchMap(([, login]) =>
+                        from(
+                            ipcMainClient("dbGetAccountFoldersView")({login}),
+                        )
+                    ),
                     mergeMap((value) => value ? [[...value.folders.system, ...value.folders.custom]] : []),
                     takeUntil(this.ngOnDestroy$),
                 );

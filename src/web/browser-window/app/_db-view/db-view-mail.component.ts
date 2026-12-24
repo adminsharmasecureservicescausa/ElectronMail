@@ -3,6 +3,7 @@ import {ChangeDetectionStrategy, Component, HostBinding, Input} from "@angular/c
 import {MAIL_STATE, MailAddress, View} from "src/shared/model/database";
 
 @Component({
+    standalone: false,
     selector: "electron-mail-db-view-mail",
     templateUrl: "./db-view-mail.component.html",
     styleUrls: ["./db-view-mail.component.scss"],
@@ -17,7 +18,7 @@ export class DbViewMailComponent {
 
     mailAddressTotal?: number;
 
-    @Input()
+    @Input({required: false})
     conversationSize?: number;
 
     private _mail!: View.Mail;
@@ -26,7 +27,7 @@ export class DbViewMailComponent {
         return this._mail;
     }
 
-    @Input()
+    @Input({required: true})
     set mail(mail: View.Mail) {
         this._mail = mail;
 

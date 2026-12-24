@@ -1,0 +1,44 @@
+diff --git a/dist/targets/linux/FpmTarget.js b/dist/targets/linux/FpmTarget.js
+index 0a47b61ea539f34c787c4acc6680575d2bbf5719..ac710a0a5ce5d63a424c9ad36c5ba5db5445a5a1 100644
+--- a/dist/targets/linux/FpmTarget.js
++++ b/dist/targets/linux/FpmTarget.js
+@@ -352,7 +352,7 @@ export default class FpmTarget extends Target {
+                     "(libuuid or libuuid1)" /* since 4.0.0 */,
+                 ];
+             case "pacman":
+-                return ["c-ares", "ffmpeg", "gtk3", "libevent", "libvpx", "libxslt", "libxss", "minizip", "nss", "re2", "snappy", "libnotify", "libappindicator-gtk3"];
++                return ["c-ares", "ffmpeg", "gtk3", "llhttp", "libevent", "libvpx", "libxslt", "libxss", "minizip", "nss", "re2", "snappy", "libnotify", "libappindicator-gtk3"];
+             default:
+                 return [];
+         }
+diff --git a/templates/nsis/include/installer.nsh b/templates/nsis/include/installer.nsh
+index b6dcc0d5b9c6634efd02b5a323096e424164ea35..878582e7e1469f6b403d72239ebcb78bf3d6b5bd 100644
+--- a/templates/nsis/include/installer.nsh
++++ b/templates/nsis/include/installer.nsh
+@@ -249,7 +249,7 @@
+       !insertmacro cleanupOldMenuDirectory
+       !insertmacro createMenuDirectory
+ 
+-      CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
++      CreateShortCut "$newStartMenuLink" "$appExe" "--js-flags=$\"--max-old-space-size=12288$\"" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+       # clear error (if shortcut already exists)
+       ClearErrors
+       WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+@@ -275,7 +275,7 @@
+       # The keepShortcuts mechanism is NOT enabled.
+       # Shortcuts will be recreated.
+       ${if} $keepShortcuts == "false"
+-        CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
++        CreateShortCut "$newDesktopLink" "$appExe" "--js-flags=$\"--max-old-space-size=12288$\"" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+         ClearErrors
+         WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+       # The keepShortcuts mechanism IS enabled.
+@@ -290,7 +290,7 @@
+       ${elseif} $oldDesktopLink != $newDesktopLink
+       ${orIfNot} ${FileExists} "$oldDesktopLink"
+         ${ifNot} ${isUpdated}
+-          CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
++          CreateShortCut "$newDesktopLink" "$appExe" "--js-flags=$\"--max-old-space-size=12288$\"" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+           ClearErrors
+           WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+         ${endIf}

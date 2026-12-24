@@ -1,8 +1,6 @@
 @use "src/web/theming-variables-dark" as theming-variables-dark;
 @import "src/web/variables";
 
-$hovered-href-highlighter-render-visible-class: "visible";
-
 :host {
     $background-color: theming-variables-dark.$secondary;
     $padding: 0.2em;
@@ -24,12 +22,8 @@ $hovered-href-highlighter-render-visible-class: "visible";
         margin: $padding-l $padding;
         padding: $padding $padding-l;
 
-        &.#{$hovered-href-highlighter-render-visible-class} {
+        &.visible {
             display: flex;
         }
     }
-}
-
-:export {
-    renderVisibleClass: #{$hovered-href-highlighter-render-visible-class},
 }

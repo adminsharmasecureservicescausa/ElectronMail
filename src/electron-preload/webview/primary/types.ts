@@ -1,11 +1,11 @@
+// TODO review the actual "error" resposne
 export interface ProtonApiError {
-    config?: unknown
-    data?: {
-        Error?: "string" | unknown,
-        ErrorDescription?: "string" | unknown,
-    } & Partial<Pick<import("src/electron-preload/webview/lib/rest-model/response").Response, "Code">>
-    message: string
+    config?: unknown;
+    data?: {Error?: unknown; ErrorDescription?: unknown; Code?: number; dataCode?: number; dataError?: string};
+    dataCode?: number;
+    dataError?: string;
+    message: string;
     name: string;
-    response?: Partial<Response>
-    status: number
+    response?: Partial<Response>;
+    status: number;
 }

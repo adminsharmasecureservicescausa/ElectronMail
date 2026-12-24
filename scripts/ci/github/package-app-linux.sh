@@ -4,33 +4,22 @@ set -ev
 
 echo "::group::tweak the system"
 sudo apt-get update
-# purpose: native modules compiling
-sudo apt-get install --yes --no-install-recommends libtool automake g++-7
-# purpose: compiling "desktop-idle" native module (issue: No package 'xscrnsaver' found)
-sudo apt-get install --yes --no-install-recommends libxss-dev
-# purpose: tweaking snap package ("unsquashfs" binary)
-sudo apt-get install --yes --no-install-recommends snapcraft squashfs-tools
-# purpose: compiling "node-keytar" native module and keychain initialization
-sudo apt-get install --yes --no-install-recommends libsecret-1-dev
-# purpose: pacman build fails also due missing "bsdtar", see https://github.com/jordansissel/fpm/issues/1453#issuecomment-356138549
-sudo apt-get install --yes --no-install-recommends bsdtar # "libarchive-tools" package on newer than ubuntu 16.04/xenial versions
-# purpose: native modules compiling
-export CC=gcc-7
-export CXX=g++-7
-echo "::endgroup::"
-
-# assuming that "ubuntu-18.04" image comes with glibc v2.27, see https://github.com/vladimiry/ElectronMail/issues/389#issuecomment-812071591
-GLIBC_INFO_EXPECTED_SUB="release version 2.27"
-GLIBC_INFO=$(lsof -p $$ | grep libc | awk ' { print $NF" --version"; } ' | sh)
-echo $GLIBC_INFO
-if [[ "$GLIBC_INFO" != *"$GLIBC_INFO_EXPECTED_SUB"* ]]; then
-    echo >&2 "unexpected glibc version detected"
-    exit 1
+# - squashfs-tools: for snap tweaking
+# - libarchive-tools: includes bsdtar for pacman builds
+# - desktop-file-utils: needed for AppImage packaging
+sudo apt-get install --yes --no-install-recommends \
+  squashfs-tools \
+  libarchive-tools \
+  desktop-file-utils
+if [ "$(uname -m)" != "x86_64" ]; then
+  # QEMU for running x64 "ffsend" binary
+  sudo apt-get install --yes --no-install-recommends qemu-user-static qemu-user binfmt-support
 fi
-
-echo "::group::compile native modules"
-pnpm run prepare-native-deps
 echo "::endgroup::"
+
+# echo "::group::compile native modules"
+# pnpm run prepare-native-deps # moved to "./scripts/ci/github/prepare-native-deps-docker.sh"
+# echo "::endgroup::"
 
 echo "::group::test e2e setup"
 echo "initializing xvfb stuff..."
@@ -56,20 +45,37 @@ echo -n "secret-tool-password-1" | secret-tool store --label=secret-tool-label-1
 sudo sysctl kernel.unprivileged_userns_clone=1
 echo "::endgroup::"
 
+echo "::group::scan *.node files"
+for module in keytar msgpackr-extract sodium-native; do
+  find "node_modules/$module" -type f -name '*.node' -exec sh -c '
+    echo "$1 [NAPI] info:"
+    strings "$1" | grep napi_register_module | sort | uniq
+    echo "$1 [GLIBC] info:"
+    strings "$1" | grep GLIBC_ | sort | uniq
+    echo "-----------------------------"
+  ' _ {} \;
+done
+echo "::endgroup::"
+
 echo "::group::test e2e"
 pnpm run test:e2e
 echo "::endgroup::"
 
 echo "::group::package"
 pnpm run build:electron-builder-hooks
-for PACKAGE_TYPE in "pacman" "snap" "appimage" "deb" "rpm" "freebsd"; do
-    pnpm run "electron-builder:dist:linux:${PACKAGE_TYPE}"
-    rm -rf ./dist/linux-unpacked
-    rm -rf ./dist/*.yaml
+if [ "$(uname -m)" != "x86_64" ]; then
+  PACKAGE_TYPES="snap pacman deb rpm"
+else
+  PACKAGE_TYPES="snap pacman deb rpm appimage freebsd"
+fi
+# enable extended pattern matching + case-insensitive globs
+shopt -s extglob nocaseglob
+for PACKAGE_TYPE in $PACKAGE_TYPES; do
+  if [ "$PACKAGE_TYPE" = "snap" ]; then
+    sudo snap install snapcraft --channel=8.x/stable --classic
+  fi
+  pnpm run "electron-builder:dist:linux:${PACKAGE_TYPE}"
+  # delete all except prepared packages (case-insensitive)
+  rm -rf ./dist/!(*.@(${PACKAGE_TYPES// /|}))
 done
-echo "::endgroup::"
-
-echo "::group::hash & upload"
-pnpm run scripts/dist-packages/print-hashes
-pnpm run scripts/dist-packages/upload
 echo "::endgroup::"
